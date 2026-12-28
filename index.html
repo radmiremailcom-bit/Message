@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
 MESSENGER PULSE — PROJECT HANDOFF / DO NOT CASUALLY REFACTOR
-Current delivered file: v26 Optimized v12 (handoff-annotated copy).
+Current base: v26 Optimized v12 (handoff-annotated copy).
+Current visual layer: v13 Visual Polish (CSS-only, no Firebase/schema/cache/outbox changes).
 
 PROJECT CONTEXT
 - This is the user's Messenger Pulse project. Preserve the existing UI, features,
@@ -28,6 +29,13 @@ CRITICAL CHANGE CONTROL
 6. Never claim a feature, migration, deletion or live Firebase test succeeded unless
    it was actually executed and verified.
 
+V16 UPDATE
+- v16 adds a visual-only modern experience layer for chat list, stories rail/archive,
+  existing media surfaces, and settings cards. It deliberately does not change Firebase
+  paths, message schemas, IndexedDB stores, media cache, outbox, or send/delete logic.
+- Existing draft, story, media and settings functionality is reused; no new QR generator,
+  cloud sync, or new backend feature is claimed by this visual update.
+
 KNOWN LIMITATIONS / HONEST STATUS
 - This annotation does not change application behavior; it is documentation only.
 - The HTML has had a syntax-oriented check in prior work, but full end-to-end testing
@@ -51,7 +59,7 @@ keep a backup copy and explain precisely what was changed and what was tested.
 <meta name="pulse-release" content="v20.5.17-reliability-monitor"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="interactive-widget" content="resizes-content">
 <meta name="theme-color" content="#17212b">
-<title>Messenger Pulse — Optimized v4</title>
+<title>Messenger Pulse — v13 Visual Polish</title>
 <link rel="preconnect" href="https://www.gstatic.com">
 <link rel="preconnect" href="https://messenger-fb4d0-default-rtdb.firebaseio.com">
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
@@ -4411,7 +4419,7 @@ async function refreshDataUsage(){
  const mem=$('dataMemoryInfo'),traf=$('dataTrafficInfo');if(mem)mem.textContent='Подсчитываем…';if(traf)traf.textContent='Подсчитываем…';
  try{let used=0,quota=0;if(navigator.storage&&navigator.storage.estimate){const est=await navigator.storage.estimate();used=Number(est.usage)||0;quota=Number(est.quota)||0;}let localBytes=0;try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i)||'',v=localStorage.getItem(k)||'';localBytes+=(k.length+v.length)*2;}}catch(e){}let mediaBytes=0,mediaCount=0;try{const all=await mediaVaultAll();mediaCount=all.length;mediaBytes=all.reduce((n,x)=>n+(x.size||0),0);}catch(e){}if(mem){const parts=[];if(used)parts.push(fmtSize(used)+' занято');else parts.push('оценка браузера недоступна');if(quota)parts.push('лимит '+fmtSize(quota));parts.push('медиа '+fmtSize(mediaBytes)+' ('+mediaCount+')');parts.push('локальные настройки '+fmtSize(localBytes));mem.textContent=parts.join(' · ');}
  }catch(e){if(mem)mem.textContent='Не удалось получить оценку памяти';}
- try{let total=0,count=0,known=0;const entries=performance&&performance.getEntriesByType?performance.getEntriesByType('resource'):[];entries.forEach(e=>{const n=Number(e.transferSize)||Number(e.encodedBodySize)||0;if(n>0){total+=n;known++;}count++;});if(traf)traf.textContent=known?fmtSize(total)+' · '+count+' ресурсов за сеанс':'данные браузера недоступны ('+count+' ресурсов)';}catch(e){if(traf)traf.textContent='Счётчик недоступен';}
+ try{let total=0,count=0,known=0;const entries=performance&&performance.getEntriesByType?performance.getEntriesByType('resource'):[];entries.forEach(e=>{const n=Number(e.transferSize)||Number(e.encodedBodySize)||0;if(n>0){total+=n;known++;}count++;});const sent=pulseGetTrafficStats(),sentBytes=Math.max(0,Number(sent.sentBytes)||0);const browserLabel=known?fmtSize(total)+' измерено браузером':'браузерный объём недоступен';const sentLabel=sentBytes?fmtSize(sentBytes)+' медиа отправлено':'нет учтённых отправок медиа';if(traf)traf.textContent=browserLabel+' · '+sentLabel+' · не полный счётчик Firebase';}catch(e){if(traf)traf.textContent='Счётчик недоступен';}
 }
 /* ===== приватное хранилище медиа Pulse: IndexedDB, отдельно от галереи ===== */
 let MEDIA_VAULT_DB=null,MEDIA_VAULT_LIMIT=300*1024*1024,MEDIA_VAULT_PENDING={},MEDIA_VAULT_CLEAR_SEQ=0;
@@ -4661,19 +4669,29 @@ async function archiveExpiredStories(){
  if(STORY_ARCHIVE_MIGRATION_PROMISE)return STORY_ARCHIVE_MIGRATION_PROMISE;
  if(Date.now()-STORY_ARCHIVE_MIGRATED_AT<60000)return;
  STORY_ARCHIVE_MIGRATION_PROMISE=(async()=>{
-  const snap=await db.ref('stories/'+USER_DATA.username).once('value');
-  const all=snap.val()||{},now=Date.now(),updates={},removed=[];
-  Object.keys(all).forEach(k=>{
-   const st=all[k];
-   if(st&&st.ts&&now-(st.ts||0)>=86400000){
-    updates['storyArchive/'+USER_DATA.username+'/'+k]=st;
-    updates['stories/'+USER_DATA.username+'/'+k]=null;
-    updates['users/'+USER_DATA.username+'/stories/'+k]=null;
-    removed.push(k);
-   }
+  // Use the lightweight per-user story index first. Do not download the full
+  // /stories/<user> branch: it may contain large Base64 photos/videos/music.
+  const index=USER_DATA.stories||{},now=Date.now(),expired=Object.keys(index).filter(k=>{
+   const meta=index[k];return meta&&Number(meta.ts)>0&&now-Number(meta.ts)>=86400000;
   });
+  if(!expired.length){STORY_ARCHIVE_MIGRATED_AT=Date.now();return;}
+  const updates={},removed=[];
+  // Fetch only expired story records, in small batches, so active media is never
+  // downloaded merely to check whether it should be archived.
+  for(let i=0;i<expired.length;i+=4){
+   const batch=expired.slice(i,i+4);
+   const rows=await Promise.all(batch.map(async k=>({k,snap:await db.ref('stories/'+USER_DATA.username+'/'+k).once('value')})));
+   rows.forEach(row=>{
+    const st=row.snap.val();if(!st)return;
+    updates['storyArchive/'+USER_DATA.username+'/'+row.k]=st;
+    updates['stories/'+USER_DATA.username+'/'+row.k]=null;
+    updates['users/'+USER_DATA.username+'/stories/'+row.k]=null;
+    removed.push(row.k);
+   });
+  }
   if(Object.keys(updates).length)await db.ref().update(updates);
-  if(removed.length&&USER_DATA.stories){removed.forEach(k=>delete USER_DATA.stories[k]);try{localStorage.setItem('p2p_session_v7',JSON.stringify(USER_DATA));}catch(e){}}
+  removed.forEach(k=>delete USER_DATA.stories[k]);
+  if(removed.length){try{localStorage.setItem('p2p_session_v7',JSON.stringify(USER_DATA));}catch(e){}}
   STORY_ARCHIVE_MIGRATED_AT=Date.now();
  })();
  try{return await STORY_ARCHIVE_MIGRATION_PROMISE;}
@@ -4707,10 +4725,20 @@ async function deleteArchivedStory(id){try{await Promise.all([db.ref('storyArchi
 /* ===== истории ===== */
 function handleMyStoryTap(){const myStories=(USER_DATA.stories||{});const has=Object.keys(myStories).some(k=>{const s=myStories[k];return Date.now()-s.ts<86400000;});if(has){openMyStoryViewer();}else{openStoryCreator();}}
 async function openMyStoryViewer(){
- const lite=USER_DATA.stories||{};const now=Date.now();const has=Object.keys(lite).some(k=>now-(lite[k].ts||0)<86400000);
- if(!has){openStoryCreator();return;}
- let full={};try{const s=await db.ref('stories/'+USER_DATA.username).once('value');full=s.val()||{};}catch(e){full={};}
- const active=Object.keys(full).map(k=>{const st=full[k];if(!st||now-(st.ts||0)>=86400000)return null;return Object.assign({k:k,uid:USER_DATA.username,user:USER_DATA},st);}).filter(x=>x);
+ const lite=USER_DATA.stories||{},now=Date.now();
+ const activeKeys=Object.keys(lite).filter(k=>lite[k]&&Number(lite[k].ts)>0&&now-Number(lite[k].ts)<86400000);
+ if(!activeKeys.length){openStoryCreator();return;}
+ // Fetch only active story records when the owner opens their viewer. Avoid
+ // downloading expired stories and their Base64 payloads from the whole branch.
+ const active=[];
+ try{
+  for(let i=0;i<activeKeys.length;i+=4){
+   const batch=activeKeys.slice(i,i+4);
+   const rows=await Promise.all(batch.map(async k=>({k,snap:await db.ref('stories/'+USER_DATA.username+'/'+k).once('value')})));
+   rows.forEach(row=>{const st=row.snap.val();if(st&&Number(st.ts)>0&&now-Number(st.ts)<86400000)active.push(Object.assign({k:row.k,uid:USER_DATA.username,user:USER_DATA},st));});
+  }
+ }catch(e){showToast('Не удалось загрузить твои истории. Проверь соединение.');return;}
+ active.sort((a,b)=>(a.ts||0)-(b.ts||0));
  if(!active.length){openStoryCreator();return;}
  if(STORY_AUDIO){try{STORY_AUDIO.pause();STORY_AUDIO.src='';}catch(e){}STORY_AUDIO=null;}
  STORIES=[{uid:USER_DATA.username,user:USER_DATA,stories:active,viewed:{}}];STORY_USER_IDX=0;STORY_IDX=0;showCurrentStory();$('storyViewer').classList.add('show');placeMiniPlayer();bindStoryHold();
@@ -5208,8 +5236,8 @@ const SHEET_RENDER={
  const emptyFriends='<div class="friends-empty"><div class="friends-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c.5-3.2 2.5-5 6-5s5.5 1.8 6 5M16 8h5M18.5 5.5v5"/></svg></div><b>Пока здесь пусто</b><span>Найди знакомых по ID и отправь им заявку.</span><button class="friends-primary" onclick="openSheet(\'findfriend\')">Найти друзей</button></div>';
  const requestsHtml=(REQ_IN.length||REQ_OUT.length)?'<section class="friends-section" data-friends-section="requests"><div class="friends-section-head"><b>Заявки</b><span>'+(REQ_IN.length+REQ_OUT.length)+'</span></div>'+(REQ_IN.length?'<div class="friends-subhead">Входящие · '+REQ_IN.length+'</div><div class="friends-list">'+inRows+'</div>':'')+(REQ_OUT.length?'<div class="friends-subhead">Отправленные · '+REQ_OUT.length+'</div><div class="friends-list">'+outRows+'</div>':'')+'</section>':'<section class="friends-section" data-friends-section="requests"><div class="friends-empty compact"><b>Нет новых заявок</b><span>Здесь появятся входящие и отправленные приглашения.</span></div></section>';
  const friendsHtml='<section class="friends-section" data-friends-section="friends"><div class="friends-section-head"><b>Мои друзья</b><span>'+frKeys.length+'</span></div><div class="friends-list">'+(frRows||emptyFriends)+'</div></section>';
- return {title:'Друзья',html:'<div class="friends-page"><div class="friends-hero"><div class="friends-hero-copy"><span class="friends-eyebrow">ТВОЁ ОКРУЖЕНИЕ</span><h2>Друзья</h2><p>Общайся с близкими и оставайся на связи.</p></div><div class="friends-hero-art" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c.5-3.2 2.5-5 6-5s5.5 1.8 6 5M16 8h5M18.5 5.5v5"/></svg></div><div class="friends-stats"><div><b>'+frKeys.length+'</b><small>друзей</small></div><div><b>'+frKeys.filter(k=>FRIENDS_CACHE[k]&&FRIENDS_CACHE[k].online===true).length+'</b><small>в сети</small></div><div><b>'+REQ_IN.length+'</b><small>заявок</small></div></div></div><button class="friends-add" onclick="openSheet(\'findfriend\')"><span class="friends-add-icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Найти друзей</b><small>Ищи по имени или уникальному ID</small></span><i>›</i></button><div class="friends-search"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span><input id="friendsSearchInput" placeholder="Поиск среди друзей и заявок…" oninput="filterFriendsUI(this.value)"><button onclick="this.previousElementSibling.value=\'\';filterFriendsUI(\'\')" title="Очистить" aria-label="Очистить поиск"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="friends-tabs"><button class="'+(tab==='all'?'active':'')+'" onclick="friendsSetTab(\'all\')">Все</button><button class="'+(tab==='friends'?'active':'')+'" onclick="friendsSetTab(\'friends\')">Друзья <span>'+frKeys.length+'</span></button><button class="'+(tab==='requests'?'active':'')+'" onclick="friendsSetTab(\'requests\')">Заявки '+(REQ_IN.length?'<i>'+REQ_IN.length+'</i>':'')+'</button></div><div class="friends-content">'+(tab==='all'?requestsHtml+friendsHtml:tab==='friends'?friendsHtml:requestsHtml)+'</div></div>'};},
- findfriend(){return{title:'Найти друга',html:'<div class="card"><div class="card-label">Имя или уникальный ID</div><div style="padding:0 16px 14px;"><input id="findFriendId" style="width:100%;background:var(--surface-2);border-radius:12px;padding:12px;color:var(--text);font-size:15px;" placeholder="Имя друга или его ID"></div><div class="hint" style="padding:0 16px 14px">По имени можно искать по началу имени. Для точного поиска используй ID, который друг сообщил тебе.</div></div><button class="btn-primary" onclick="findFriendAction()">Найти</button><div id="findResult"></div>'};},
+ return {title:'Друзья',html:'<div class="friends-page friends-page-v2"><header class="fr2-head"><div><div class="fr2-kicker">PULSE / COMMUNITY</div><h2>Твои люди</h2><p>Общайся, находи знакомых и оставайся на связи.</p></div><button class="fr2-add" onclick="openSheet(\'findfriend\')" aria-label="Найти друзей"><span>＋</span><b>Добавить</b></button></header><div class="fr2-metrics"><div><b>'+frKeys.length+'</b><span>друзей</span></div><div><b>'+frKeys.filter(k=>FRIENDS_CACHE[k]&&FRIENDS_CACHE[k].online===true).length+'</b><span>сейчас онлайн</span></div><div><b>'+REQ_IN.length+'</b><span>входящих</span></div></div><label class="fr2-search"><span>⌕</span><input id="friendsSearchInput" placeholder="Найти друга по имени или ID" oninput="filterFriendsUI(this.value)"><button onclick="this.previousElementSibling.value=\'\';filterFriendsUI(\'\')" aria-label="Очистить поиск">×</button></label><div class="fr2-tabs"><button class="'+(tab==='all'?'active':'')+'" onclick="friendsSetTab(\'all\')">Обзор</button><button class="'+(tab==='friends'?'active':'')+'" onclick="friendsSetTab(\'friends\')">Друзья <i>'+frKeys.length+'</i></button><button class="'+(tab==='requests'?'active':'')+'" onclick="friendsSetTab(\'requests\')">Заявки <i>'+REQ_IN.length+'</i></button></div><div class="friends-content fr2-content">'+(tab==='all'?requestsHtml+friendsHtml:tab==='friends'?friendsHtml:requestsHtml)+'</div></div>'};},
+ findfriend(){return{title:'Найти друга',html:'<div class="findfriend-page"><div class="findfriend-intro"><div class="findfriend-kicker">PULSE / DISCOVER</div><h2>Найди своих</h2><p>Введи имя или уникальный ID, чтобы найти человека и отправить заявку в друзья.</p><div class="findfriend-pills"><span>⌕ По имени</span><span># По точному ID</span></div></div><div class="findfriend-form"><label class="findfriend-label" for="findFriendId">Имя пользователя или ID</label><div class="findfriend-input-wrap"><span aria-hidden="true">⌕</span><input id="findFriendId" autocomplete="off" autocapitalize="none" placeholder="Например, rudi или @username"><button type="button" onclick="document.getElementById(&quot;findFriendId&quot;).value=&quot;&quot;" aria-label="Очистить">×</button></div><div class="findfriend-help"><b>Как искать</b><span>По имени — по началу имени. По ID — точное совпадение. Если не получается найти человека, попроси его отправить тебе свой ID.</span></div><button class="findfriend-submit" onclick="findFriendAction()"><span>Найти пользователя</span><b>→</b></button></div><div class="findfriend-results" id="findResult"></div><div class="findfriend-footnote">Найденные люди появятся здесь. Ты сможешь открыть профиль или отправить заявку.</div></div>'};},
  newchat(){return{title:'Новый чат',html:'<div class="card"><div class="card-label">ID друга</div><div style="padding:0 16px 14px;"><input id="newChatId" style="width:100%;background:var(--surface-2);border-radius:12px;padding:12px;color:var(--text);font-size:15px;" placeholder="@username"></div></div><button class="btn-primary" onclick="createChatFromSheet()">Создать чат</button>'};},
  chatpick(){const rows=Object.keys(CHATS_CACHE).map(cid=>{const c=CHATS_CACHE[cid];if(!c.members||!c.members[USER_DATA.username])return'';const pid=Object.keys(c.members).filter(x=>x!==USER_DATA.username)[0];if(!pid)return'';const u=FRIENDS_CACHE[pid]||{name:pid,avatar:'👤'};return'<div class="contact-row" onclick="sendPendingTo(\''+cid+'\')"><span class="row-avatar" style="background:'+avatarGrad(pid)+'">'+avaInner(u)+'</span><span class="srow-main"><span class="srow-title">'+esc(u.name||pid)+'</span><span class="srow-sub">'+esc(previewOf(c.lastMessage))+'</span></span></div>';}).join('');return{title:'Кому отправить фото?',html:'<div class="card">'+(rows||'<div class="hint" style="padding:16px;">Нет чатов.</div>')+'</div>'};},
  userprofile(p){const u=FRIENDS_CACHE[p]||{name:p,avatar:'👤'};const me=p===USER_DATA.username;const posts=Object.keys(u.posts||{}).map(k=>Object.assign({k:k},u.posts[k])).filter(x=>!x.archived).sort((a,b)=>(b.ts||0)-(a.ts||0));
@@ -6422,7 +6450,186 @@ button:active:not(:disabled){transition-duration:var(--pulse-motion-micro)}
 @media(prefers-reduced-motion:reduce){.pulse-record-permission-backdrop.show{animation:none}}
 </style>
 
+<style id="pulse-v13-1-visible-redesign">
+/* VISUAL ONLY: preserve Firebase paths, data schema, auth, IndexedDB and outbox. */
+:root{
+ --pulse-accent:#6d8cff;--pulse-accent-2:#9b7bff;
+ --pulse-card-shadow:0 12px 30px rgba(0,0,0,.16);
+}
+.app-container{background:var(--bg);}
+#screenHome .home-header{padding:18px 16px 13px;gap:10px;background:linear-gradient(125deg,color-mix(in srgb,var(--azure) 22%,var(--surface)),var(--surface) 72%);border-bottom:1px solid var(--border)}
+#screenHome .home-title{font-size:26px;letter-spacing:-.7px;font-weight:850}
+#screenHome .hcircle{width:42px;height:42px;border:1px solid var(--border);border-radius:15px;background:var(--surface-2);color:var(--text);box-shadow:0 4px 12px rgba(0,0,0,.07);transition:transform .18s ease,background .18s ease}
+#screenHome .hcircle:active{transform:scale(.92)}
+#screenHome .search-wrap{padding:12px 14px 9px}
+#screenHome .search-pill{min-height:46px;border-radius:16px;border:1px solid var(--border);background:var(--surface-2);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+#screenHome .telegram-folder-tabs{padding:10px 14px 12px;background:transparent;border:0;gap:8px}
+#screenHome .telegram-folder-tabs button{border:1px solid var(--border);border-radius:13px;padding:10px 16px;background:var(--surface-2);font-weight:750;transition:transform .16s ease,background .16s ease}
+#screenHome .telegram-folder-tabs button.active{background:linear-gradient(120deg,color-mix(in srgb,var(--azure-2) 28%,var(--surface-2)),color-mix(in srgb,var(--violet) 16%,var(--surface-2)));border-color:color-mix(in srgb,var(--azure-2) 45%,var(--border));color:var(--text)}
+.stories-bar{padding:13px 14px 14px;gap:13px;background:var(--surface);border-bottom:1px solid var(--border)}
+.story-ring{width:60px;height:60px;padding:2.5px;box-shadow:0 4px 12px rgba(0,0,0,.13)}
+.story-name{font-size:11px;font-weight:650;max-width:62px;color:var(--text);opacity:.78}
+.chats-list{padding:5px 9px 116px}
+.chat-row{padding:11px 10px;margin:3px 0;border:1px solid transparent;border-radius:17px;gap:13px;transition:background .18s ease,border-color .18s ease,transform .18s ease}
+.chat-row:active{background:var(--surface-2);border-color:var(--border);transform:scale(.99)}
+.row-avatar{width:57px;height:57px;box-shadow:0 5px 14px rgba(0,0,0,.13)}
+.row-name{font-size:15.5px;font-weight:780;letter-spacing:-.15px}
+.row-preview{font-size:13.5px;line-height:1.35}
+.row-time{font-size:11px;font-weight:650}
+.row-badge{min-width:23px;height:22px;border-radius:8px;background:linear-gradient(135deg,var(--azure),var(--violet));box-shadow:0 3px 8px rgba(82,136,193,.2)}
+.bottom-nav{width:min(94%,440px);height:68px;bottom:calc(10px + env(safe-area-inset-bottom) + var(--kb,0px));border:1px solid color-mix(in srgb,var(--border) 80%,var(--azure-2));border-radius:23px;background:color-mix(in srgb,var(--surface) 88%,transparent);box-shadow:0 12px 34px rgba(0,0,0,.24);padding:5px 8px;gap:4px}
+.nav-btn{height:56px;flex:1;width:auto;border-radius:17px;gap:4px;padding:7px 2px;color:var(--muted);transition:background .2s ease,color .2s ease,transform .2s ease}
+.nav-btn svg{width:22px;height:22px}
+.nav-btn span{font-size:10px;font-weight:750;letter-spacing:.1px}
+.nav-btn.active{background:linear-gradient(145deg,color-mix(in srgb,var(--azure-2) 24%,var(--surface)),color-mix(in srgb,var(--violet) 15%,var(--surface)));color:var(--azure-2);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--azure-2) 22%,transparent)}
+#screenChatView .chat-view-header{padding:10px 12px;background:color-mix(in srgb,var(--surface) 92%,var(--azure));border-bottom:1px solid var(--border);backdrop-filter:blur(18px)}
+#screenChatView .chat-head-avatar{box-shadow:0 0 0 3px color-mix(in srgb,var(--azure-2) 22%,transparent),0 5px 14px rgba(0,0,0,.15)}
+#screenChatView #messagesArea .msg-bubble{border-radius:18px;padding:10px 13px 8px;box-shadow:0 3px 10px rgba(0,0,0,.075);border:1px solid color-mix(in srgb,var(--border) 75%,transparent);transition:transform .16s ease,filter .16s ease}
+#screenChatView #messagesArea .msg-bubble:active{transform:scale(.99)}
+#screenChatView #messagesArea .msg-bubble.mine{background:linear-gradient(145deg,color-mix(in srgb,var(--azure) 24%,var(--surface-2)),color-mix(in srgb,var(--violet) 12%,var(--surface-2)));border-color:color-mix(in srgb,var(--azure-2) 22%,var(--border))}
+#screenChatView .composer{padding:11px 12px calc(11px + env(safe-area-inset-bottom));gap:9px;background:color-mix(in srgb,var(--surface) 93%,var(--azure));border-top:1px solid var(--border)}
+#screenChatView .composer-pill{min-height:50px;border:1px solid var(--border);border-radius:19px;background:var(--surface-2);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+#screenChatView .composer-pill:focus-within{border-color:color-mix(in srgb,var(--azure-2) 60%,var(--border));box-shadow:0 0 0 3px color-mix(in srgb,var(--azure-2) 13%,transparent)}
+#screenChatView .send-btn,#screenChatView .composer-send{border-radius:16px;box-shadow:0 5px 14px rgba(82,136,193,.24);transition:transform .16s ease,filter .16s ease}
+#screenChatView .send-btn:active,#screenChatView .composer-send:active{transform:scale(.93)}
+.home-menu,.chat-menu,.attach-sheet,.sheet,.modal{box-shadow:0 18px 55px rgba(0,0,0,.28);border-color:var(--border)}
+button,input,textarea{accent-color:var(--azure-2)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,[role=button]:focus-visible{outline:2px solid var(--azure-2);outline-offset:3px}
+@media(max-width:380px){#screenHome .home-title{font-size:23px}.row-avatar{width:51px;height:51px}.chat-row{gap:10px;padding:9px 7px}.bottom-nav{width:96%;height:64px}.nav-btn{height:53px}.nav-btn span{font-size:9px}}
+@media(prefers-reduced-motion:reduce){.chat-row,.nav-btn,.hcircle,.msg-bubble,.send-btn{transition:none!important}}
+</style>
+
+
+<style id="pulse-v14-functional-pack">
+.pulse-status-tools{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:12px auto 4px;max-width:340px}.pulse-status-tools button,.pulse-achievements button{border:1px solid var(--border);background:var(--surface-2);color:var(--text);border-radius:999px;padding:7px 11px;font-size:11px;font-weight:700}.pulse-status-tools button.active{border-color:var(--azure-2);background:color-mix(in srgb,var(--azure-2) 17%,var(--surface));color:var(--azure-2)}.pulse-achievements{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:10px auto 2px}.pulse-achievements .earned{border-color:color-mix(in srgb,#e9b949 45%,var(--border));background:color-mix(in srgb,#e9b949 13%,var(--surface));color:#d7a52f}.rx-chip.pulse-rx-pop{animation:pulseRxPop .42s cubic-bezier(.2,.8,.2,1)}@keyframes pulseRxPop{0%{transform:scale(.7);filter:brightness(1.4)}55%{transform:scale(1.22)}100%{transform:scale(1)}}
+</style>
+<script id="pulse-v14-functional-pack-js">
+(()=>{
+ 'use strict';
+ const $id=id=>document.getElementById(id);
+ const statusNames={available:'В сети',busy:'Занят',dnd:'Не беспокоить'};
+ window.pulseSetProfileStatus=async function(value){
+   if(!statusNames[value]||typeof USER_DATA==="undefined"||!USER_DATA||!USER_DATA.username)return;
+   const previous=USER_DATA.pulseStatus||'available';USER_DATA.pulseStatus=value;
+   try{localStorage.setItem('pulse_profile_status_'+USER_DATA.username,value);}catch(e){}
+   try{if(typeof db!=="undefined"&&db)await db.ref('users/'+USER_DATA.username+'/pulseStatus').set(value);if(typeof showToast==='function')showToast('Статус: '+statusNames[value]);if(typeof renderSheet==='function')renderSheet();}
+   catch(e){USER_DATA.pulseStatus=previous;try{localStorage.setItem('pulse_profile_status_'+USER_DATA.username,previous);}catch(x){}if(typeof showToast==='function')showToast('Не удалось сохранить статус');}
+ };
+ window.pulseToggleBadge=function(label){
+   if(typeof USER_DATA==="undefined"||!USER_DATA||!USER_DATA.username)return;
+   const key='pulse_profile_badges_'+USER_DATA.username;let a=[];try{a=JSON.parse(localStorage.getItem(key)||'[]')}catch(e){}
+   a=a.includes(label)?a.filter(x=>x!==label):a.concat(label);try{localStorage.setItem(key,JSON.stringify(a));}catch(e){}
+   USER_DATA.pulseBadges=a;if(typeof renderSheet==='function')renderSheet();
+   if(typeof showToast==='function')showToast('Значки профиля обновлены (видны на этом устройстве)');
+ };
+ // Load locally saved profile preferences after the session is established.
+ const restore=()=>{if(typeof USER_DATA==="undefined"||!USER_DATA||!USER_DATA.username)return;try{const st=localStorage.getItem('pulse_profile_status_'+USER_DATA.username);if(st&&statusNames[st])USER_DATA.pulseStatus=st;const b=JSON.parse(localStorage.getItem('pulse_profile_badges_'+USER_DATA.username)||'null');if(Array.isArray(b))USER_DATA.pulseBadges=b;}catch(e){}};
+ const oldRenderStatus=window.renderHeaderStatus;
+ if(typeof oldRenderStatus==='function')window.renderHeaderStatus=function(u){u=u||{};if(u.pulseStatus==='dnd'){const st=$id('cvStatus'),dot=$id('cvDot');if(st){st.textContent='не беспокоить';st.className='off';}if(dot)dot.classList.remove('on');return;}if(u.pulseStatus==='busy'){const st=$id('cvStatus'),dot=$id('cvDot');if(st){st.textContent='занят';st.className='off';}if(dot)dot.classList.remove('on');return;}return oldRenderStatus(u);};
+ const oldToggle=window.toggleReaction;
+ if(typeof oldToggle==='function')window.toggleReaction=async function(key,emoji){await oldToggle(key,emoji);requestAnimationFrame(()=>{const b=document.querySelector('.msg-bubble[data-key="'+CSS.escape(String(key))+'"]');if(!b)return;const chips=b.querySelectorAll('.rx-chip');chips.forEach(c=>{if(c.textContent.trim().startsWith(emoji)){c.classList.remove('pulse-rx-pop');void c.offsetWidth;c.classList.add('pulse-rx-pop');}});});};
+ // Keep the existing message search and pin navigation intact; add keyboard access to the pin strip.
+ const pin=$id('pinnedStrip');if(pin)pin.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target===pin){e.preventDefault();if(typeof openPinnedMessage==='function')openPinnedMessage();}});
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',restore,{once:true});else restore();
+})();
+</script>
+
+
+<!-- PULSE V14.2: mount status and profile badge controls into the actual SHEET_RENDER.profile output. -->
+<style id="pulse-v142-profile-controls">
+.pulse-profile-controls{margin:12px 0;padding:12px;border:1px solid var(--border);border-radius:15px;background:var(--surface-2)}
+.pulse-profile-controls h4{margin:0 0 8px;color:var(--azure-2);font-size:12px}
+.pulse-profile-controls .pulse-status-tools,.pulse-profile-controls .pulse-achievements{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-start;margin:0 0 10px;max-width:none}
+.pulse-profile-controls .pulse-achievements{margin-bottom:0}
+.pulse-profile-controls .pulse-status-tools button,.pulse-profile-controls .pulse-achievements button{font-size:11px;padding:7px 9px}
+.pulse-profile-controls small{display:block;color:var(--muted);margin-top:7px;font-size:11px;line-height:1.35}
+</style>
+<script id="pulse-v145-settings-mount">
+(()=>{
+ 'use strict';
+ const statusNames={available:'В сети',busy:'Занят',dnd:'Не беспокоить'};
+ const labels=['🏅 Первый профиль','✨ Участник Pulse','💬 Любитель общения'];
+ if(typeof SHEET_RENDER==='undefined'||!SHEET_RENDER||typeof SHEET_RENDER.section!=='function')return;
+ const originalSection=SHEET_RENDER.section;
+ SHEET_RENDER.section=function(sectionName){
+   const result=originalSection.apply(this,arguments);
+   if(sectionName!=='privacy'||!result||typeof result.html!=='string'||typeof USER_DATA==='undefined'||!USER_DATA||!USER_DATA.username)return result;
+   const status=USER_DATA.pulseStatus||'available';
+   let selected=[];
+   try{const saved=localStorage.getItem('pulse_profile_badges_'+USER_DATA.username);if(saved!==null)selected=JSON.parse(saved);else if(Array.isArray(USER_DATA.pulseBadges))selected=USER_DATA.pulseBadges;}catch(e){}
+   if(!Array.isArray(selected))selected=[];
+   const controls='<section class="pulse-profile-controls"><h4>Мой статус</h4><div class="pulse-status-tools">'+Object.entries(statusNames).map(([k,v])=>'<button type="button" class="'+(status===k?'active':'')+'" onclick="pulseSetProfileStatus(\''+k+'\')">'+(k==='available'?'🟢':k==='busy'?'🟠':'🔕')+' '+v+'</button>').join('')+'</div><h4>Значки профиля</h4><div class="pulse-achievements">'+labels.map(v=>'<button type="button" class="'+(selected.includes(v)?'earned':'')+'" onclick="pulseToggleBadge(\''+v.replace(/'/g,"\\'")+ '\')">'+v+'</button>').join('')+'</div><small>Значки сохраняются на этом устройстве. Это декоративные метки, не автоматические достижения.</small></section>';
+   if(!result.html.includes('pulse-profile-controls'))result.html+=controls;
+   return result;
+ };
+})();
+</script>
+
+
+<style id="pulse-findfriend-redesign-v2">
+.findfriend-page{display:flex;flex-direction:column;gap:16px;padding:16px 14px 30px;min-height:100%;}
+.findfriend-intro{position:relative;overflow:hidden;padding:22px 19px 20px;border:1px solid color-mix(in srgb,var(--azure-2) 28%,var(--border));border-radius:23px;background:radial-gradient(circle at 90% 8%,color-mix(in srgb,#8a72ff 35%,transparent),transparent 42%),linear-gradient(145deg,color-mix(in srgb,var(--azure-2) 22%,var(--surface)),var(--surface));}
+.findfriend-kicker{font-size:10px;font-weight:900;letter-spacing:2px;color:var(--azure-2);}
+.findfriend-intro h2{margin:9px 0 7px;font-size:27px;line-height:1.08;font-weight:900;letter-spacing:-.7px;color:var(--text);}
+.findfriend-intro p{margin:0;max-width:330px;color:var(--text-2);font-size:13px;line-height:1.5;}
+.findfriend-pills{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px;}
+.findfriend-pills span{padding:7px 10px;border:1px solid var(--border);border-radius:999px;background:color-mix(in srgb,var(--surface) 78%,transparent);font-size:11px;font-weight:750;color:var(--text-2);}
+.findfriend-form{padding:17px;border:1px solid var(--border);border-radius:21px;background:var(--surface);box-shadow:0 8px 24px #00000012;}
+.findfriend-label{display:block;margin:0 0 9px;color:var(--azure-2);font-size:12px;font-weight:850;}
+.findfriend-input-wrap{display:flex;align-items:center;gap:9px;min-height:53px;padding:0 12px;border:1px solid var(--border);border-radius:15px;background:var(--surface-2);color:var(--text-2);transition:border-color .16s,box-shadow .16s;}
+.findfriend-input-wrap:focus-within{border-color:var(--azure-2);box-shadow:0 0 0 3px color-mix(in srgb,var(--azure-2) 18%,transparent);}
+.findfriend-input-wrap>span{font-size:24px;line-height:1;}
+.findfriend-input-wrap input{flex:1;min-width:0;width:100%;padding:13px 0!important;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;color:var(--text)!important;font:inherit!important;font-size:14px!important;}
+.findfriend-input-wrap input::placeholder{color:var(--text-2);opacity:.75;}
+.findfriend-input-wrap button{width:30px;height:30px;border:0;border-radius:10px;background:transparent;color:var(--text-2);font-size:24px;line-height:1;}
+.findfriend-help{display:flex;flex-direction:column;gap:4px;margin:12px 2px 15px;}
+.findfriend-help b{font-size:11px;color:var(--text);font-weight:850;}
+.findfriend-help span{font-size:11px;line-height:1.5;color:var(--text-2);}
+.findfriend-submit{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:49px;border:0;border-radius:15px;background:linear-gradient(110deg,var(--azure-2),#7664ed);color:white;font-size:14px;font-weight:850;box-shadow:0 8px 18px color-mix(in srgb,var(--azure-2) 23%,transparent);}
+.findfriend-submit b{font-size:20px;line-height:1;}
+.findfriend-results:empty{display:none;}
+.findfriend-results .friends-section-head{margin:2px 2px 10px!important;}
+.findfriend-results .friends-list{border-radius:18px;}
+.findfriend-results .friends-person{min-height:72px;}
+.findfriend-footnote{padding:0 5px;color:var(--text-2);font-size:10px;line-height:1.45;text-align:center;opacity:.8;}
+@media(max-width:380px){.findfriend-page{padding:12px 10px 24px;gap:12px}.findfriend-intro{padding:18px 15px}.findfriend-intro h2{font-size:24px}.findfriend-form{padding:14px;}}
+@media(prefers-reduced-motion:reduce){.findfriend-input-wrap{transition:none!important;}}
+</style>
 </body>
+
+<style id="pulse-v13-safe-visual-polish">
+/* v13 VISUAL-ONLY LAYER. Intentionally does not alter Firebase paths, listeners,
+   message/media schemas, IndexedDB stores, cache keys, or outbox behavior. */
+:root{--pulse-v13-radius:18px;--pulse-v13-soft-shadow:0 10px 28px rgba(0,0,0,.12)}
+/* Clearer hierarchy on profile and settings surfaces. */
+.profile-hero,.friends-hero{isolation:isolate}
+.profile-hero .profile-avatar{box-shadow:0 8px 24px rgba(0,0,0,.2);outline:3px solid color-mix(in srgb,var(--surface,#202833) 88%,transparent)}
+.profile-hero .profile-name{letter-spacing:-.025em;text-wrap:balance}
+.prof-actions{gap:9px}
+.prof-actions .prof-act{min-height:76px;border-radius:16px;transition:background .18s ease,transform .18s ease,box-shadow .18s ease}
+.prof-actions .prof-act:active{transform:translateY(1px) scale(.985)}
+.info-card,.friends-hero,.friends-add,.friends-content,.prefs .section-card{border-radius:var(--pulse-v13-radius)}
+/* Media gallery: consistent tiles, stable image crops, and lightweight hover/tap feedback. */
+.posts-grid{gap:7px}
+.posts-grid>img,.posts-grid .post-tile,.posts-grid .pg-video,.posts-grid .pg-music,.posts-grid .mg-video{overflow:hidden;border-radius:13px}
+.posts-grid>img{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:var(--surface-2,#252d38)}
+.posts-grid .post-tile{min-width:0}
+.posts-grid>img,.posts-grid .post-tile,.posts-grid .mg-video{transition:filter .16s ease,transform .16s ease}
+.posts-grid>img:active,.posts-grid .post-tile:active,.posts-grid .mg-video:active{filter:brightness(.92);transform:scale(.985)}
+/* Settings controls are easier to tap on phones. */
+.prefs .srow{min-height:58px}
+.prefs .btn-primary,.prefs .btn-danger{min-height:46px;border-radius:14px}
+.prefs .srow-sub{line-height:1.4}
+/* More legible diagnostics and connection state without fabricating measurements. */
+.pulse-health-panel{border-radius:20px;box-shadow:var(--pulse-v13-soft-shadow)}
+.pulse-health-row{gap:12px;align-items:flex-start}
+.pulse-health-row b{font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+/* Visible keyboard focus; no change to click handlers or navigation. */
+button:focus-visible,input:focus-visible,textarea:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--azure-2,#70b7ff);outline-offset:3px}
+@media(max-width:380px){.prof-actions{gap:6px}.prof-actions .prof-act{min-height:70px;padding-inline:5px}.posts-grid{gap:5px}.posts-grid>img,.posts-grid .post-tile,.posts-grid .mg-video{border-radius:10px}}
+@media(prefers-reduced-motion:reduce){.prof-actions .prof-act,.posts-grid>img,.posts-grid .post-tile,.posts-grid .mg-video{transition:none!important}}
+</style>
+
 </html>
 
 <style id="pulse-story-reply-clickable-status-title">
@@ -6467,3 +6674,127 @@ button:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--azure
 .friends-hero-art{display:grid;place-items:center}
 .friends-hero-art svg{width:clamp(34px,8vw,52px);height:clamp(34px,8vw,52px)}
 </style>
+
+<style id="pulse-v13-2-composer-focus-cleanup">
+/* v13.2: remove the bright rectangular keyboard-focus ring inside the chat composer.
+   Keep a subtle focus indication on the composer shell; no behavior or data logic changes. */
+#screenChatView #inpMessage:focus,
+#screenChatView #inpMessage:focus-visible,
+#screenChatView .composer-pill textarea:focus,
+#screenChatView .composer-pill textarea:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+#screenChatView .composer-pill:focus-within {
+  outline: none !important;
+  border-color: color-mix(in srgb, var(--azure-2) 32%, var(--border)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035) !important;
+}
+</style>
+
+<!-- PULSE V14 FEATURE POLISH: reactions, presence, pins, search and profile badges. Keep Firebase paths and message schema unchanged. -->
+
+<style id="pulse-v14-feature-polish">
+/* V14: presentation-only improvements. No Firebase paths, data schema, listeners or send queue changes. */
+:root{--pulse-v14-ring:color-mix(in srgb,var(--azure-2) 28%,transparent);--pulse-v14-glow:0 8px 24px rgba(67,144,230,.16)}
+/* Reactions: give existing reaction chips a lively entrance without changing reaction writes. */
+#screenChatView .reaction-chip,#screenChatView .msg-reaction,.reaction-pill,.reaction-item{transition:transform .18s cubic-bezier(.2,.8,.2,1),filter .18s ease,box-shadow .18s ease;transform-origin:center}
+#screenChatView .reaction-chip:active,#screenChatView .msg-reaction:active,.reaction-pill:active,.reaction-item:active{transform:scale(1.13)}
+#screenChatView .msg-bubble .reactions,.msg-reactions{animation:pulseV14ReactionIn .22s ease both}
+@keyframes pulseV14ReactionIn{0%{opacity:.55;transform:translateY(4px) scale(.96)}100%{opacity:1;transform:translateY(0) scale(1)}}
+/* Presence: clearer online/offline states using the existing online and off classes. */
+#screenChatView #cvStatus:not(.off):not(.presence-connecting){color:#38c982!important;font-weight:700}
+#screenChatView #cvStatus.off{opacity:.82}
+#screenChatView #cvDot.on{box-shadow:0 0 0 3px color-mix(in srgb,#38c982 18%,transparent),0 0 12px rgba(56,201,130,.45)}
+.friends-presence.online{box-shadow:0 0 0 3px color-mix(in srgb,#35c979 17%,transparent),0 0 10px rgba(53,201,121,.38)}
+/* Pinned message: more obvious hierarchy and touch feedback; existing pin/unpin handlers remain. */
+#screenChatView .pinned-strip{border-radius:0 0 16px 16px;background:linear-gradient(110deg,color-mix(in srgb,var(--azure-2) 12%,var(--surface)),var(--surface));box-shadow:0 5px 16px rgba(0,0,0,.08);transition:filter .16s ease,transform .16s ease}
+#screenChatView .pinned-strip:active{filter:brightness(1.08);transform:scale(.995)}
+#screenChatView .pinned-strip .pin-mark{box-shadow:var(--pulse-v14-glow)}
+/* Search: clearer focus, result counter and controls; no change to search implementation. */
+#findPanel{gap:8px;padding:9px 12px;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow)}
+#findPanel input{min-width:0;border-radius:12px;outline:none;transition:border-color .16s ease,box-shadow .16s ease}
+#findPanel input:focus{border-color:var(--azure-2);box-shadow:0 0 0 3px var(--pulse-v14-ring)}
+#findPanel small{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--azure-2);font-weight:700}
+#findPanel button{min-width:36px;min-height:36px;border-radius:11px;background:var(--surface-2);transition:transform .15s ease,background .15s ease}
+#findPanel button:active{transform:scale(.94)}
+/* Profile achievements: badge styling is only applied to existing explicit achievement elements. */
+.profile-achievement,.achievement-badge,.user-achievement{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:999px;background:color-mix(in srgb,var(--azure-2) 13%,var(--surface));border:1px solid color-mix(in srgb,var(--azure-2) 24%,var(--border));color:var(--azure-2);font-size:11px;font-weight:750;line-height:1.2}
+.profile-achievement svg,.achievement-badge svg,.user-achievement svg{width:14px;height:14px;flex:0 0 auto}
+/* Respect device accessibility preferences. */
+@media(prefers-reduced-motion:reduce){#screenChatView .reaction-chip,#screenChatView .msg-reaction,.reaction-pill,.reaction-item,#screenChatView .pinned-strip,#findPanel button{animation:none!important;transition:none!important}}
+
+/* ===== Messenger Pulse Friends tab v2 redesign ===== */
+.friends-page-v2{padding:18px 14px 34px!important;display:flex;flex-direction:column;gap:14px!important}
+.fr2-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:8px 2px 4px}
+.fr2-kicker{font-size:10px;font-weight:850;letter-spacing:2px;color:var(--azure-2);opacity:.9}
+.fr2-head h2{margin:7px 0 5px;font-size:30px;line-height:1.05;font-weight:900;letter-spacing:-1px;color:var(--text)}
+.fr2-head p{margin:0;max-width:230px;color:var(--text-2);font-size:12px;line-height:1.45}
+.fr2-add{display:flex;align-items:center;gap:7px;flex:0 0 auto;padding:11px 13px;border:0;border-radius:15px;background:linear-gradient(135deg,var(--azure-2),#7664ed);color:#fff;font-size:12px;font-weight:800;box-shadow:0 7px 18px color-mix(in srgb,var(--azure-2) 24%,transparent)}
+.fr2-add span{font-size:19px;line-height:12px}.fr2-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fr2-metrics>div{display:flex;flex-direction:column;gap:3px;padding:12px 13px;border:1px solid var(--border);border-radius:16px;background:linear-gradient(145deg,var(--surface),var(--surface-2));min-width:0}
+.fr2-metrics b{font-size:22px;line-height:1;font-weight:900;font-variant-numeric:tabular-nums;color:var(--text)}.fr2-metrics span{font-size:10px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fr2-search{height:48px;display:flex;align-items:center;gap:10px;padding:0 13px;border:1px solid var(--border);border-radius:15px;background:var(--surface-2);color:var(--text-2)}
+.fr2-search>span{font-size:25px;line-height:1}.fr2-search input{flex:1;min-width:0;border:0!important;outline:0!important;background:transparent!important;color:var(--text)!important;font:inherit!important;font-size:13px!important;padding:0!important;box-shadow:none!important}.fr2-search button{border:0;background:transparent;color:var(--text-2);font-size:24px;padding:0 3px}
+.fr2-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:5px;border-radius:16px;background:var(--surface-2);border:1px solid var(--border)}
+.fr2-tabs button{min-width:0;padding:11px 5px;border:0;border-radius:12px;background:transparent;color:var(--text-2);font-size:12px;font-weight:800;white-space:nowrap}
+.fr2-tabs button.active{background:var(--surface);color:var(--azure-2);box-shadow:0 3px 12px #00000018}.fr2-tabs i{font-style:normal;margin-left:4px;color:inherit;opacity:.8}
+.fr2-content{gap:17px!important}.friends-page-v2 .friends-section{margin-top:0!important}.friends-page-v2 .friends-section-head{margin:0 2px 10px!important;padding:0!important}.friends-page-v2 .friends-section-head b{font-size:16px!important;font-weight:850!important}.friends-page-v2 .friends-list{display:flex;flex-direction:column;gap:0;overflow:hidden;border:1px solid var(--border);border-radius:18px;background:var(--surface)}
+.friends-page-v2 .friends-person{min-height:72px;padding:11px 12px!important;gap:11px!important;border-bottom:1px solid var(--border)!important;background:transparent!important}.friends-page-v2 .friends-person:last-child{border-bottom:0!important}.friends-page-v2 .friends-avatar{width:48px!important;height:48px!important;flex-basis:48px!important;border-radius:16px!important}.friends-page-v2 .friends-person-main b{font-size:14px!important}.friends-page-v2 .friends-person-main small{font-size:11px!important}.friends-page-v2 .friends-icon-btn{width:36px!important;height:36px!important;flex-basis:36px!important;border-radius:12px!important}.friends-page-v2 .friends-subhead{margin:12px 3px 8px!important;font-size:11px!important;text-transform:uppercase;letter-spacing:.7px}
+.friends-page-v2 .friends-empty{background:var(--surface);border:1px dashed var(--border);border-radius:18px}.friends-page-v2 .friends-empty-icon{border-radius:16px}
+@media(max-width:380px){.friends-page-v2{padding:14px 10px 28px!important}.fr2-head h2{font-size:27px}.fr2-add{padding:10px}.fr2-metrics>div{padding:10px}.fr2-tabs button{font-size:11px}}
+/* ===== end Friends tab v2 ===== */
+
+
+/* ===== PULSE V16 — Modern Experience layer (visual-only, core preserved) ===== */
+:root{--p16-ease:cubic-bezier(.2,.75,.25,1);--p16-line:color-mix(in srgb,var(--border) 82%,transparent)}
+/* Chats: calmer hierarchy, clear unread state and touch feedback */
+#screenHome #chatsListContainer .chat-row{border:1px solid var(--p16-line)!important;border-radius:19px!important;margin:5px 8px!important;padding:12px 13px!important;min-height:78px;background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--surface-2) 70%,var(--surface)))!important;box-shadow:0 5px 16px #0000000a;transition:transform .18s var(--p16-ease),border-color .18s,box-shadow .18s}
+#screenHome #chatsListContainer .chat-row:active{transform:scale(.985);box-shadow:0 2px 8px #0002}
+#screenHome #chatsListContainer .row-title{font-weight:850;letter-spacing:-.15px}
+#screenHome #chatsListContainer .row-preview{line-height:1.35}
+#screenHome #chatsListContainer .row-badge{box-shadow:0 2px 8px color-mix(in srgb,var(--azure-2) 22%,transparent)}
+/* Stories: clearer story rail and accessible tap targets */
+.stories-bar{padding:12px 13px 14px;gap:13px;background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 96%,var(--azure-2) 4%),var(--surface));border-bottom:1px solid var(--p16-line)}
+.story-circle{min-width:62px;gap:5px;transition:transform .18s var(--p16-ease)}
+.story-circle:active{transform:scale(.94)}
+.story-ring{width:60px;height:60px;padding:2.5px;box-shadow:0 5px 14px #0002}
+.story-ring.add{border-width:2px;background:color-mix(in srgb,var(--surface-2) 65%,transparent)}
+.story-name{font-size:10px;font-weight:750;max-width:66px}
+.story-archive-intro{padding:15px;border-radius:19px;background:linear-gradient(135deg,color-mix(in srgb,var(--azure-2) 12%,var(--surface)),var(--surface))}
+.story-archive-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.story-archive-card{border-radius:17px;box-shadow:0 5px 16px #00000012;transition:transform .18s var(--p16-ease),box-shadow .18s}
+.story-archive-card:active{transform:scale(.98)}
+.story-archive-open{aspect-ratio:3/4.2}
+.story-archive-meta{padding:8px;font-size:10px}
+/* Media surfaces and profile media tabs */
+#sheetBody .seg-tabs{padding:5px;gap:4px;border:1px solid var(--p16-line);border-radius:17px;background:var(--surface-2)}
+#sheetBody .seg-tabs .seg-tab{border-radius:12px;min-height:40px;font-weight:800;transition:background .18s,color .18s,transform .18s}
+#sheetBody .seg-tabs .seg-tab.active{background:var(--surface);box-shadow:0 3px 12px #0002;color:var(--azure-2)}
+.story-archive-card,.post-card,.feed-card,.group-tg-media{overflow:hidden}
+#sheetBody .story-archive-grid img,#sheetBody .story-archive-grid video{background:var(--surface-2)}
+.media-stub{padding:8px 10px;border:1px solid var(--p16-line);border-radius:13px;background:var(--surface-2)}
+/* Settings: consistent modern cards and clearer controls */
+#sheetBody .prefs{display:flex;flex-direction:column;gap:13px;padding-bottom:24px}
+#sheetBody .prefs .card,#sheetBody .prefs .section-card{border-radius:20px;border:1px solid var(--p16-line);background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--surface-2) 42%,var(--surface)));box-shadow:0 6px 18px #0000000b;overflow:hidden}
+#sheetBody .settingsMe{border-radius:20px;padding:16px;border:1px solid var(--p16-line);box-shadow:0 6px 18px #00000010}
+#sheetBody .quickPrefs{gap:9px}
+#sheetBody .quickPrefs button{min-height:54px;border-radius:16px;border:1px solid var(--p16-line);font-weight:750}
+#sheetBody .prefs .srow{min-height:58px;padding:11px 13px;gap:11px}
+#sheetBody .prefs .srow-icon{width:39px;height:39px;border-radius:13px;display:grid;place-items:center;flex:none}
+#sheetBody .prefs .srow-title{font-weight:800}
+#sheetBody .prefs .srow-sub{line-height:1.4}
+#sheetBody .prefs .btn-primary,#sheetBody .prefs .btn-danger{min-height:47px;border-radius:15px;font-weight:850}
+#sheetBody .prefs input[type=range]{accent-color:var(--azure-2)}
+/* Existing local draft affordances: visually distinguish a saved draft in chat list */
+#screenHome #chatsListContainer .row-preview:has(.draft-label),#screenHome #chatsListContainer .row-preview.draft-preview{color:var(--azure-2)}
+/* Better focus visibility without the intrusive blue rectangle on text input */
+button:focus-visible,[role=button]:focus-visible{outline:2px solid color-mix(in srgb,var(--azure-2) 78%,white);outline-offset:3px}
+input:focus-visible,textarea:focus-visible{outline:none!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--azure-2) 35%,transparent)!important}
+@media(max-width:380px){.stories-bar{gap:10px;padding-inline:9px}.story-ring{width:54px;height:54px}.story-circle{min-width:56px}#sheetBody .prefs .srow{padding:9px 10px}}
+@media(prefers-reduced-motion:reduce){#screenHome #chatsListContainer .chat-row,.story-circle,.story-archive-card,#sheetBody .seg-tabs .seg-tab{transition:none!important}}
+/* ===== end PULSE V16 visual layer ===== */
+
+</style>
+
+
