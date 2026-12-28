@@ -1,4 +1,49 @@
 <!DOCTYPE html>
+<!--
+MESSENGER PULSE — PROJECT HANDOFF / DO NOT CASUALLY REFACTOR
+Current delivered file: v26 Optimized v12 (handoff-annotated copy).
+
+PROJECT CONTEXT
+- This is the user's Messenger Pulse project. Preserve the existing UI, features,
+  Firebase Realtime Database integration, legacy data compatibility and local caches.
+- User's priority is reducing Firebase Realtime Database download/bandwidth usage
+  while remaining on the free Spark plan. Do not recommend paid Storage as a default.
+- The user chose NOT to migrate old media. A cleaned JSON export was imported by
+  the user into Realtime Database, removing selected old photo/video payloads.
+  Do not repeat destructive cleanup or assume the live database is unchanged since import.
+- User wants new media and message data handled efficiently, local IndexedDB caching,
+  reliable offline/outbox sending, paginated chat history and faster chat/feed loading.
+
+CRITICAL CHANGE CONTROL
+1. Do NOT rewrite, rename or remove Firebase paths, message fields, media references,
+   listeners, cache keys, IndexedDB stores, send-queue logic or deletion behavior
+   without first tracing every reader/writer and documenting compatibility.
+2. Do NOT change Realtime Database Rules or perform destructive writes/imports without
+   a fresh export, a verified restore plan and explicit user confirmation.
+3. Keep legacy-message fallback unless a separate, tested migration is approved.
+4. Test with two accounts: text send/receive, photo/video send/open, reactions,
+   edits/deletes, reconnect/outbox retry, chat reopen, feed/stories and old messages.
+5. Measure actual Firebase Usage before/after. Syntax checks alone do NOT prove lower
+   bandwidth or correct Firebase behavior.
+6. Never claim a feature, migration, deletion or live Firebase test succeeded unless
+   it was actually executed and verified.
+
+KNOWN LIMITATIONS / HONEST STATUS
+- This annotation does not change application behavior; it is documentation only.
+- The HTML has had a syntax-oriented check in prior work, but full end-to-end testing
+  against the user's live Firebase has not been independently verified here.
+- The Firebase project previously showed open time-limited read/write rules and a
+  Spark download-usage warning. Treat security and quota status as unresolved until
+  the user verifies current Rules and Usage in Firebase Console.
+- The cleaned JSON import was reported by the user as completed, but this file cannot
+  verify the live database contents or the success of all app workflows.
+
+NEXT CHAT INSTRUCTION
+Read this handoff comment first. Ask the user for the latest working HTML and current
+Firebase export if exact live-schema changes are needed. Make small, reversible edits;
+keep a backup copy and explain precisely what was changed and what was tested.
+-->
+
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -2776,6 +2821,9 @@ const PULSE_LOCAL_CACHE_ENABLED=true;
 const IS_WEBVIEW=/; wv\)|Android.*Version\/|Median|WebIntoApp/i.test(navigator.userAgent);
 let USER_DATA=null,APP_STARTED=false,CURRENT_CHAT_ID=null,CURRENT_PARTNER_ID=null,CHAT_RESTRICTED=false,FRIENDS_CACHE={},CHATS_CACHE={};
 let FIREBASE_CONNECTED=null,CHATS_LOADING=false,CHAT_LOAD_TOKEN=0,FEED_LOAD_TOKEN=0;
+// Short-lived in-memory feed snapshot cache: avoids re-reading the same full
+// user node (which already contains posts) and then reading /posts a second time.
+const FEED_SOURCE_CACHE=Object.create(null),FEED_SOURCE_TTL=45000;
 let connectionRef=null,presenceUserRef=null,presenceConnHandler=null,presenceVisibilityHandler=null,presenceHeartbeat=null;
 let messagesRef=null,messagesLiveRef=null,messageReactionsRef=null,globalChatsRef=null,partnerTypingRef=null,readRef=null,partnerPresenceRef=null,pinnedRef=null,PRESENCE_SUBS=[],GROUP_PRESENCE_SUBS=[];
 let CHAT_HISTORY_STATE={cid:null,firstKey:null,hasMore:false,loading:false,ready:false,token:0};
@@ -2807,7 +2855,7 @@ let FEED_HTML='',FEED_LOADING=false,FEED_NEW=0,LAST_FEED_VIEW=parseInt(localStor
 let POST_TYPE='photo',POST_DATA=null,POST_PUBLISHING=false;
 let CURRENT_STORY_UID=null;
 let MY_MUSIC_PLAYER=null;
-let POST_LIKES={},POST_COMMENTS={},POST_VIEWS={},CM_PID=null,CM_POST=null,likesRef=null,commentsRef=null,viewsRef=null;
+let POST_LIKES={},POST_COMMENTS={},POST_VIEWS={},CM_PID=null,CM_POST=null,likesRef=null,commentsRef=null,viewsRef=null;const POST_SOCIAL_LOADED={};
 const PENDING_LIKE={};
 let VIEWED_LOCAL={};try{VIEWED_LOCAL=JSON.parse(localStorage.getItem('p2p_viewed_posts')||'{}');}catch(e){VIEWED_LOCAL={};}
 let MP_QUEUE=[],MP_IDX=0,MP_AUDIO=null,MP_PLAYING=false;
@@ -2832,6 +2880,8 @@ let MUS_DB=null,MUS_CACHE=[],MUS_URLS=[],MUS_FILTER={genre:'all',q:''},MUS_PENDI
 
 let LATEST_META=null;
 const MEDIA_URLS={};
+// Coalesce simultaneous requests for the same attachment to avoid duplicate RTDB downloads.
+const MEDIA_LOAD_PENDING=Object.create(null);
 const R={mode:'voice',rec:null,stream:null,chunks:[],start:0,timer:null,max:null,locked:false,native:false,active:false,pendingStop:false,pendingSend:true,_send:true,gestCancelled:false,mime:''};
 let gest=null;
 let LAST_BACK_EXIT=0;
@@ -4458,8 +4508,9 @@ async function mediaVaultSave(id,blob,kind,name){if(!blob||!blob.size||blob.size
 function mediaVaultGetMessage(cid,key){
  const id=mediaVaultKey(cid,key);
  return mediaVaultOpen().then(d=>new Promise((resolve,reject)=>{
-  const req=d.transaction('media','readonly').objectStore('media').get(id);
-  req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||new Error('Не удалось прочитать медиа'));
+  const tx=d.transaction('media','readwrite'),st=tx.objectStore('media'),req=st.get(id);
+  req.onsuccess=()=>{const rec=req.result||null;if(rec){rec.savedAt=Date.now();st.put(rec);}resolve(rec);};
+  req.onerror=()=>reject(req.error||new Error('Не удалось прочитать медиа'));
  }));
 }
 async function pulseGetMediaBlob(cid,key,m){
@@ -4475,33 +4526,42 @@ async function pulseGetMediaBlob(cid,key,m){
 async function pulseLoadRemoteMedia(cid,key,m){
  const cacheId=mediaVaultKey(cid,key),urlKey='media:'+cacheId;
  if(MEDIA_URLS[urlKey])return MEDIA_URLS[urlKey];
- const local=await mediaVaultGetMessage(cid,key);
- if(local&&local.blob){const u=URL.createObjectURL(local.blob);MEDIA_URLS[urlKey]=u;return u;}
- if(!m||!m.mediaRef)throw new Error('media_ref_missing');
- const snap=await db.ref(m.mediaRef).once('value'),record=snap.val();
- const data=record&&(record.dataUrl||record.data||record.base64);
- if(!data)throw new Error('media_record_missing');
- const blob=dataUrlToBlob(data,record.mime||m.mime||'application/octet-stream');
- if(!blob||!blob.size)throw new Error('media_blob_invalid');
- await mediaVaultSave(cacheId,blob,m.kind||record.kind||'media',m.fileName||record.fileName||'');
- const u=URL.createObjectURL(blob);MEDIA_URLS[urlKey]=u;
- return u;
+ if(MEDIA_LOAD_PENDING[urlKey])return MEDIA_LOAD_PENDING[urlKey];
+ const task=(async()=>{
+  const local=await mediaVaultGetMessage(cid,key);
+  if(local&&local.blob){const u=URL.createObjectURL(local.blob);MEDIA_URLS[urlKey]=u;return u;}
+  if(!m||!m.mediaRef)throw new Error('media_ref_missing');
+  const snap=await db.ref(m.mediaRef).once('value'),record=snap.val();
+  const data=record&&(record.dataUrl||record.data||record.base64);
+  if(!data)throw new Error('media_record_missing');
+  const blob=dataUrlToBlob(data,record.mime||m.mime||'application/octet-stream');
+  if(!blob||!blob.size)throw new Error('media_blob_invalid');
+  await mediaVaultSave(cacheId,blob,m.kind||record.kind||'media',m.fileName||record.fileName||'');
+  const u=URL.createObjectURL(blob);MEDIA_URLS[urlKey]=u;return u;
+ })();
+ MEDIA_LOAD_PENDING[urlKey]=task;
+ try{return await task;}finally{delete MEDIA_LOAD_PENDING[urlKey];}
 }
 async function pulseLoadMediaForMessage(cid,key,m){
  const urlKey='media:'+mediaVaultKey(cid,key);
  if(MEDIA_URLS[urlKey])return MEDIA_URLS[urlKey];
- const local=await mediaVaultGetMessage(cid,key);
- if(local&&local.blob){const u=URL.createObjectURL(local.blob);MEDIA_URLS[urlKey]=u;return u;}
- let record=m||{};
- if(record.mediaRef)return pulseLoadRemoteMedia(cid,key,record);
- const field=record.kind==='photo'?'photoBase64':(record.kind==='voice'||record.kind==='music'?'audioBase64':(record.kind==='file'?'fileBase64':'videoBase64'));
- let data=record[field];
- if(!data){const snap=await db.ref('messages/'+cid+'/'+key).once('value');record=snap.val()||{};if(record.mediaRef)return pulseLoadRemoteMedia(cid,key,record);data=record[field];}
- if(!data)throw new Error('legacy_media_missing');
- const blob=dataUrlToBlob(data,record.mime||record.fileMime||'application/octet-stream');
- if(!blob||!blob.size)throw new Error('legacy_media_invalid');
- await mediaVaultSave(mediaVaultKey(cid,key),blob,record.kind||'media',record.fileName||'');
- const u=URL.createObjectURL(blob);MEDIA_URLS[urlKey]=u;return u;
+ if(MEDIA_LOAD_PENDING[urlKey])return MEDIA_LOAD_PENDING[urlKey];
+ const task=(async()=>{
+  const local=await mediaVaultGetMessage(cid,key);
+  if(local&&local.blob){const u=URL.createObjectURL(local.blob);MEDIA_URLS[urlKey]=u;return u;}
+  const record=m||{};
+  if(record.mediaRef)return pulseLoadRemoteMedia(cid,key,record);
+  const field=record.kind==='photo'?'photoBase64':(record.kind==='voice'||record.kind==='music'?'audioBase64':(record.kind==='file'?'fileBase64':'videoBase64'));
+  let data=record[field];
+  if(!data){const snap=await db.ref('messages/'+cid+'/'+key).once('value');const fresh=snap.val()||{};if(fresh.mediaRef)return pulseLoadRemoteMedia(cid,key,fresh);Object.assign(record,fresh);data=record[field];}
+  if(!data)throw new Error('legacy_media_missing');
+  const blob=dataUrlToBlob(data,record.mime||record.fileMime||'application/octet-stream');
+  if(!blob||!blob.size)throw new Error('legacy_media_invalid');
+  await mediaVaultSave(mediaVaultKey(cid,key),blob,record.kind||'media',record.fileName||'');
+  const u=URL.createObjectURL(blob);MEDIA_URLS[urlKey]=u;return u;
+ })();
+ MEDIA_LOAD_PENDING[urlKey]=task;
+ try{return await task;}finally{delete MEDIA_LOAD_PENDING[urlKey];}
 }
 function mediaVaultCacheMessage(m,cid,key){
  if(!m||!key)return;
@@ -4656,7 +4716,41 @@ async function openMyStoryViewer(){
  STORIES=[{uid:USER_DATA.username,user:USER_DATA,stories:active,viewed:{}}];STORY_USER_IDX=0;STORY_IDX=0;showCurrentStory();$('storyViewer').classList.add('show');placeMiniPlayer();bindStoryHold();
 }
 
-function loadStories(){if(!USER_DATA)return;archiveExpiredStories().catch(()=>{});db.ref('stories').once('value').then(snap=>{const v=snap.val()||{};const now=Date.now();const all=[];Object.keys(v).forEach(uid=>{if(uid===USER_DATA.username)return;const userStories=(v[uid]||{});const user=FRIENDS_CACHE[uid]||{name:uid,avatar:'👤'};const active=Object.keys(userStories).map(k=>{const st=userStories[k];if(now-st.ts<86400000)return Object.assign({k,uid,user},st);return null;}).filter(x=>x);if(active.length)all.push({uid,user,stories:active,viewed:(v[uid+'_viewed_'+USER_DATA.username]||{})});});STORIES=all;renderStoriesBar();});}
+let STORIES_LOAD_TOKEN=0;
+async function loadStories(){
+ if(!USER_DATA)return;
+ archiveExpiredStories().catch(()=>{});
+ const token=++STORIES_LOAD_TOKEN,me=USER_DATA.username,now=Date.now();
+ // Do not download the global /stories tree: it contains every account's media.
+ // Read only the current user's contacts, in small batches, and keep each read scoped.
+ const ids=[...new Set(Object.keys(FRIENDS_CACHE||{}).filter(id=>id&&id!==me))];
+ const all=[];const batchSize=6;
+ try{
+  for(let i=0;i<ids.length;i+=batchSize){
+   if(token!==STORIES_LOAD_TOKEN||!USER_DATA||USER_DATA.username!==me)return;
+   const batch=ids.slice(i,i+batchSize);
+   const rows=await Promise.all(batch.map(async uid=>{
+    try{
+     const pair=await Promise.all([
+      db.ref('stories/'+uid).once('value'),
+      db.ref('stories/'+uid+'_viewed_'+me).once('value')
+     ]);
+     return {uid,items:pair[0].val()||{},viewed:pair[1].val()||{}};
+    }catch(e){return {uid,items:{},viewed:{},error:true};}
+   }));
+   for(const row of rows){
+    const user=FRIENDS_CACHE[row.uid]||{name:row.uid,avatar:'👤'};
+    const active=Object.keys(row.items).map(k=>{
+     const st=row.items[k];
+     return st&&now-(Number(st.ts)||0)<86400000?Object.assign({k,uid:row.uid,user},st):null;
+    }).filter(Boolean);
+    if(active.length)all.push({uid:row.uid,user,stories:active,viewed:row.viewed});
+   }
+  }
+  if(token!==STORIES_LOAD_TOKEN||!USER_DATA||USER_DATA.username!==me)return;
+  STORIES=all;renderStoriesBar();
+ }catch(e){console.warn('Friend-scoped stories load failed',e);}
+}
 function renderStoriesBar(){const html=storiesCirclesHtml();const fb=$('feedStoriesBar');if(fb)fb.innerHTML=html;}
 function openStoryCreator(sourceGroupId){STORY_SOURCE_GROUP_ID=sourceGroupId||null;const sourceGroup=STORY_SOURCE_GROUP_ID?(CHATS_CACHE[STORY_SOURCE_GROUP_ID]||{}):{};STORY_SOURCE_GROUP_TITLE=sourceGroup.title||sourceGroup.name||'Беседа';STORY_TYPE='photo';STORY_DATA=null;STORY_MUSIC=null;$('storyPreview').style.display='none';$('storyMusicName').textContent='';const sp=$('storyMusicPicker');if(sp)sp.style.display='none';$('btnPublishStory').disabled=true;document.querySelectorAll('#modalStory .seg-tab').forEach(t=>t.classList.remove('active'));$('stPhoto').classList.add('active');$('modalStory').classList.add('show');}
 function setStoryType(t){STORY_TYPE=t;STORY_DATA=null;$('storyPreview').style.display='none';$('btnPublishStory').disabled=true;document.querySelectorAll('#modalStory .seg-tab').forEach(x=>x.classList.remove('active'));$('st'+t.charAt(0).toUpperCase()+t.slice(1)).classList.add('active');}
@@ -4828,22 +4922,64 @@ function feedCard(pid,u,p){
 function refreshFeed(){if(FEED_LOADING)return;FEED_LOADING=true;const box=$('feedLoadState');if(box){box.hidden=false;box.textContent='Обновляем ленту…';}loadFeed().then(()=>{FEED_LOADING=false;}).catch(err=>{FEED_LOADING=false;console.warn('Feed load failed',err);const b=$('feedLoadState');if(b){b.hidden=false;b.textContent='Не удалось обновить ленту. Проверь соединение и попробуй ещё раз.';}});}
 async function loadFeed(){
  const token=++FEED_LOAD_TOKEN;if(!USER_DATA)return;const fr=Object.keys(USER_DATA.friends||{}),all=[];let failed=0;
- try{const myPs=await db.ref('users/'+USER_DATA.username+'/posts').once('value');const myPv=myPs.val()||{};Object.keys(myPv).forEach(k=>{const p=myPv[k];if(!p.archived&&hasContent(p))all.push(Object.assign({k:k,pid:USER_DATA.username,u:USER_DATA},p));});}catch(e){failed++;}
- const friendResults=await Promise.all(fr.map(async fid=>{try{const vals=await Promise.all([db.ref('users/'+fid).once('value'),db.ref('users/'+fid+'/posts').once('value')]);const u=vals[0].val(),pv=vals[1].val()||{};if(!u)return;FRIENDS_CACHE[fid]=u;Object.keys(pv).forEach(k=>{const p=pv[k];if(!p.archived&&hasContent(p))all.push(Object.assign({k:k,pid:fid,u:u},p));});}catch(e){failed++;}}));
+ const nowMs=Date.now();
+ const addOwner=(pid,u,posts)=>{const pv=posts||{};Object.keys(pv).forEach(k=>{const p=pv[k];if(p&&!p.archived&&hasContent(p))all.push(Object.assign({k:k,pid:pid,u:u},p));});};
+ // Own posts are already present in the authenticated session snapshot. Reuse
+ // them instead of requesting the same subtree again on every feed refresh.
+ addOwner(USER_DATA.username,USER_DATA,USER_DATA.posts||{});
+ const friendResults=await Promise.all(fr.map(async fid=>{
+  try{
+   let cached=FEED_SOURCE_CACHE[fid];
+   if(!cached||nowMs-cached.at>FEED_SOURCE_TTL){
+    // One user read includes profile + posts. The previous implementation then
+    // separately read users/{fid}/posts, transferring the same post payload twice.
+    const snap=await db.ref('users/'+fid).once('value');
+    const u=snap.val();if(!u)return;
+    cached={at:Date.now(),user:u,posts:u.posts||{}};FEED_SOURCE_CACHE[fid]=cached;
+   }
+   const u=cached.user;FRIENDS_CACHE[fid]=Object.assign({},FRIENDS_CACHE[fid]||{},u);
+   addOwner(fid,u,cached.posts);
+  }catch(e){failed++;}
+ }));
  if(token!==FEED_LOAD_TOKEN)return;all.sort((a,b)=>(b.ts||0)-(a.ts||0));
- let storiesFlat=[];if(FEED_SHOW_STORIES){const now=Date.now();try{const st=await db.ref('stories').once('value'),sv=st.val()||{};Object.keys(sv).forEach(uid=>{const user=uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[uid]||{name:uid,avatar:'👤'});Object.keys(sv[uid]||{}).forEach(k=>{const x=sv[uid][k];if(x&&now-x.ts<86400000)storiesFlat.push({uid,user,story:Object.assign({k:k},x)});});});}catch(e){failed++;}storiesFlat.sort((a,b)=>(b.story.ts||0)-(a.story.ts||0));FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length+storiesFlat.filter(x=>x.story.ts>LAST_FEED_VIEW).length;}else FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length;
+ // Fetch social counters only for the visible top 30 posts, in bounded batches.
+ const socialPosts=all.slice(0,30);for(let i=0;i<socialPosts.length;i+=6){await Promise.all(socialPosts.slice(i,i+6).map(x=>loadPostSocial(x.pid,x.k)));if(token!==FEED_LOAD_TOKEN)return;}
+ let storiesFlat=[];if(FEED_SHOW_STORIES){const now=Date.now();const storyOwners=[...new Set([USER_DATA.username,...fr])];const batches=[];for(let i=0;i<storyOwners.length;i+=6)batches.push(storyOwners.slice(i,i+6));try{for(const batch of batches){const rows=await Promise.all(batch.map(async uid=>{try{const snap=await db.ref('stories/'+uid).once('value');return {uid,data:snap.val()||{}};}catch(e){failed++;return {uid,data:{}};}}));if(token!==FEED_LOAD_TOKEN)return;rows.forEach(row=>{const uid=row.uid,sv=row.data,user=uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[uid]||{name:uid,avatar:'👤'});Object.keys(sv).forEach(k=>{const x=sv[k];if(x&&now-(x.ts||0)<86400000)storiesFlat.push({uid,user,story:Object.assign({k:k},x)});});});}}catch(e){failed++;}storiesFlat.sort((a,b)=>(b.story.ts||0)-(a.story.ts||0));FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length+storiesFlat.filter(x=>x.story.ts>LAST_FEED_VIEW).length;}else FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length;
  updateFeedBadge();const postsHtml=all.length?all.map(x=>{if(x.pid!==USER_DATA.username)recordView(x.pid,x.k);return feedCard(x.pid,x.u,x);}).join(''):'';FEED_HTML=postsHtml||'<div class="feed-empty-card"><div class="feed-empty-icon">✦</div><b>Лента пока ждёт твоих историй</b><span>Опубликуй фото, видео или мысль — друзья увидят это здесь.</span><button onclick="openPostPicker();setPostType(\'text\')">＋ Создать публикацию</button></div>';
  const top=SHEET_STACK[SHEET_STACK.length-1];if(top&&top.name==='feed'){const body=$('sheetBody');if(body){body.innerHTML=timelineHead()+FEED_HTML;const state=$('feedLoadState');if(state){state.hidden=failed===0;state.textContent=failed?'Часть публикаций не загрузилась. Проверь доступ к данным или соединение.':'';}}}
 }
+function invalidateFeedSource(uid){if(uid)delete FEED_SOURCE_CACHE[uid];}
+
 function updateFeedBadge(){const b=$('badgeFeed');if(!b)return;if(FEED_NEW>0){b.textContent=FEED_NEW>99?'99+':FEED_NEW;b.classList.add('show');}else b.classList.remove('show');}
 function markFeedViewed(){LAST_FEED_VIEW=Date.now();localStorage.setItem('p2p_last_feed_view',String(LAST_FEED_VIEW));FEED_NEW=0;updateFeedBadge();}
 /* ===== лайки, комментарии, просмотры ===== */
 function startFeedSocial(){
+ // Не подписываемся на глобальные postLikes/postComments/postViews:
+ // такие value-listeners скачивали бы всю социальную статистику аккаунта.
  if(likesRef)likesRef.off();if(commentsRef)commentsRef.off();if(viewsRef)viewsRef.off();
- likesRef=db.ref('postLikes');commentsRef=db.ref('postComments');viewsRef=db.ref('postViews');
- likesRef.on('value',s=>{POST_LIKES=s.val()||{};Object.keys(PENDING_LIKE).forEach(pk=>{const i=pk.indexOf('/');const pid=pk.slice(0,i),postId=pk.slice(i+1);if(PENDING_LIKE[pk]===getMyLike(pid,postId))delete PENDING_LIKE[pk];});refreshPostCounters();});
- commentsRef.on('value',s=>{POST_COMMENTS=s.val()||{};refreshPostCounters();if(CM_PID&&CM_POST)renderComments();});
- viewsRef.on('value',s=>{POST_VIEWS=s.val()||{};refreshPostCounters();});
+ likesRef=commentsRef=viewsRef=null;
+}
+async function loadPostSocial(pid,postId){
+ const sk=pid+'/'+postId;if(POST_SOCIAL_LOADED[sk])return;
+ POST_SOCIAL_LOADED[sk]=true;
+ const cacheKey='pulse_post_social_v1_'+sk;
+ try{
+  let cached=null;try{cached=JSON.parse(localStorage.getItem(cacheKey)||'null');}catch(e){}
+  if(cached&&Date.now()-(cached.at||0)<120000){
+   POST_LIKES[pid]=POST_LIKES[pid]||{};POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_VIEWS[pid]=POST_VIEWS[pid]||{};
+   POST_LIKES[pid][postId]=cached.likes||{};POST_COMMENTS[pid][postId]=cached.comments||{};POST_VIEWS[pid][postId]=cached.views||{};refreshPostCounters();return;
+  }
+  const vals=await Promise.all([
+   db.ref('postLikes/'+pid+'/'+postId).once('value'),
+   db.ref('postComments/'+pid+'/'+postId).once('value'),
+   db.ref('postViews/'+pid+'/'+postId).once('value')
+  ]);
+  const likes=vals[0].val()||{},comments=vals[1].val()||{},views=vals[2].val()||{};
+  POST_LIKES[pid]=POST_LIKES[pid]||{};POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_VIEWS[pid]=POST_VIEWS[pid]||{};
+  POST_LIKES[pid][postId]=likes;POST_COMMENTS[pid][postId]=comments;POST_VIEWS[pid][postId]=views;
+  try{localStorage.setItem(cacheKey,JSON.stringify({at:Date.now(),likes,comments,views}));}catch(e){}
+  const pk=sk;if(PENDING_LIKE[pk]===getMyLike(pid,postId))delete PENDING_LIKE[pk];refreshPostCounters();
+ }catch(e){delete POST_SOCIAL_LOADED[sk];}
 }
 function getLikes(pid,postId){const o=(POST_LIKES[pid]||{})[postId]||{};return Object.keys(o).length;}
 function getMyLike(pid,postId){return !!(POST_LIKES[pid]&&POST_LIKES[pid][postId]&&POST_LIKES[pid][postId][USER_DATA.username]);}
@@ -4857,8 +4993,8 @@ function toggleLike(pid,postId){
  const next=!effLiked(pid,postId);
  PENDING_LIKE[pk]=next;
  const up={};
- up['postLikes/'+pid+'/'+postId+'/'+USER_DATA.username]=next?{ts:Date.now()}:null;
- db.ref().update(up).catch(()=>{delete PENDING_LIKE[pk];showToast('Ошибка сети');refreshPostCounters();});
+ up['postLikes/'+pid+'/'+postId+'/'+USER_DATA.username]=next?{ts:Date.now()}:null;try{localStorage.removeItem('pulse_post_social_v1_'+pid+'/'+postId);delete POST_SOCIAL_LOADED[pid+'/'+postId];}catch(e){}try{localStorage.removeItem('pulse_post_social_v1_'+pid+'/'+postId);delete POST_SOCIAL_LOADED[pid+'/'+postId];}catch(e){}
+ db.ref().update(up).then(()=>{POST_LIKES[pid]=POST_LIKES[pid]||{};POST_LIKES[pid][postId]=POST_LIKES[pid][postId]||{};if(next)POST_LIKES[pid][postId][USER_DATA.username]={ts:Date.now()};else delete POST_LIKES[pid][postId][USER_DATA.username];delete PENDING_LIKE[pk];renderOneLike(pid,postId);}).catch(()=>{delete PENDING_LIKE[pk];showToast('Ошибка сети');refreshPostCounters();});
  renderOneLike(pid,postId);
 }
 function refreshPostCounters(){
@@ -4866,12 +5002,12 @@ function refreshPostCounters(){
  document.querySelectorAll('.pa-btn.comment').forEach(b=>{const pid=b.dataset.pid,post=b.dataset.post;if(!pid||!post)return;const n=getCommentsCount(pid,post);const c=b.querySelector('.pa-count');if(c)c.textContent=n?String(n):'';});
  document.querySelectorAll('.pa-btn.views').forEach(b=>{const pid=b.dataset.pid,post=b.dataset.post;if(!pid||!post)return;const n=getViewsCount(pid,post);const c=b.querySelector('.pa-count');if(c)c.textContent=n?String(n):'';});
 }
-function openComments(pid,postId){
+async function openComments(pid,postId){
  CM_PID=pid;CM_POST=postId;
  $('commentsList').innerHTML='<div class="cm-empty">Загрузка…</div>';
  $('modalComments').classList.add('show');
  setTimeout(()=>$('cmInput').focus(),300);
- renderComments();
+ try{const snap=await db.ref('postComments/'+pid+'/'+postId).once('value');if(CM_PID!==pid||CM_POST!==postId)return;POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_COMMENTS[pid][postId]=snap.val()||{};renderComments();refreshPostCounters();}catch(e){$('commentsList').innerHTML='<div class="cm-empty">Не удалось загрузить комментарии.</div>';}
 }
 function closeCommentsModal(){CM_PID=null;CM_POST=null;$('modalComments').classList.remove('show');}
 function renderComments(){
@@ -4888,7 +5024,8 @@ function sendComment(){
  if(!text||!CM_PID||!CM_POST)return;
  inp.value='';
  const id=db.ref().push().key;
- db.ref('postComments/'+CM_PID+'/'+CM_POST+'/'+id).set({text:text,ts:Date.now(),uid:USER_DATA.username,name:USER_DATA.name||USER_DATA.username}).catch(()=>{showToast('Не удалось отправить');inp.value=text;});
+ const pid=CM_PID,postId=CM_POST,entry={text:text,ts:Date.now(),uid:USER_DATA.username,name:USER_DATA.name||USER_DATA.username};
+ db.ref('postComments/'+pid+'/'+postId+'/'+id).set(entry).then(()=>{POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_COMMENTS[pid][postId]=POST_COMMENTS[pid][postId]||{};POST_COMMENTS[pid][postId][id]=entry;refreshPostCounters();if(CM_PID===pid&&CM_POST===postId)renderComments();}).catch(()=>{showToast('Не удалось отправить');inp.value=text;});
 }
 function hasContent(p){if(!p)return false;if(p.kind==='text')return !!(p.text&&String(p.text).trim());if(p.kind==='photo')return !!p.img;if(p.kind==='video')return !!p.videoBase64;if(p.kind==='music')return !!(p.audioBase64||p.musicBase64);return false;}
 function recordView(pid,postId){const pk=pid+'/'+postId;if(VIEWED_LOCAL[pk])return;VIEWED_LOCAL[pk]=1;try{localStorage.setItem('p2p_viewed_posts',JSON.stringify(VIEWED_LOCAL));}catch(e){}db.ref('postViews/'+pid+'/'+postId+'/'+USER_DATA.username).set({ts:Date.now()}).catch(()=>{});}
