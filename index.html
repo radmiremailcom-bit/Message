@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-MESSENGER PULSE — PROJECT HANDOFF / DO NOT CASUALLY REFACTOR
+MESSENGER PULSE — v20 SOCIAL POWER / PROJECT HANDOFF
 Current base: v26 Optimized v12 (handoff-annotated copy).
 Current visual layer: v13 Visual Polish (CSS-only, no Firebase/schema/cache/outbox changes).
 
@@ -29,6 +29,31 @@ CRITICAL CHANGE CONTROL
 6. Never claim a feature, migration, deletion or live Firebase test succeeded unless
    it was actually executed and verified.
 
+V20 SOCIAL POWER UPDATE
+- Added quick emoji reactions to feed posts using the existing postLikes/<uid>/<postKey>/<username> records.
+- Added viewers for reactions on owned stories and posts.
+- Added detailed poll result view, reading the existing messages/<chatId>/<messageId>/poll data.
+- Added an activity view derived from existing post likes, comments and story reactions; no notification schema or push service was invented.
+- Existing group administration remains exposed through group info/edit surfaces; no group role schema was changed.
+- All new UI is additive; no Firebase Rules, message fields, cache keys, IndexedDB stores or outbox formats were changed.
+
+V19 STORIES / GROUPS UPDATE
+- Story quick reactions are visible again and offer five emoji choices. They reuse the
+  existing stories/<uid>/<storyKey>/reactions/<username> record format.
+- Group profile now exposes the existing poll composer as a direct action. Poll message
+  shape and vote storage remain unchanged.
+- No Firebase paths, rules, existing message fields, media references, cache keys,
+  IndexedDB stores, or outbox formats were changed.
+
+V18 PERFORMANCE / SOCIAL UPDATE
+- Feed renders immediately after friend post data is collected; likes/comments/views hydrate
+  in the background so counter reads no longer block opening the feed.
+- Feed photo decoding is lazy and feed video preload is disabled until playback is requested.
+- Music IndexedDB connection closes safely on versionchange; blocked upgrades are logged.
+- No Firebase paths, message fields, media references, rules, cache keys, IndexedDB store
+  names, outbox formats, or destructive operations were changed.
+- Chat message cache-first opening and existing text/media outboxes are preserved.
+
 V16 UPDATE
 - v16 adds a visual-only modern experience layer for chat list, stories rail/archive,
   existing media surfaces, and settings cards. It deliberately does not change Firebase
@@ -56,10 +81,10 @@ keep a backup copy and explain precisely what was changed and what was tested.
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<meta name="pulse-release" content="v20.5.17-reliability-monitor"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="pulse-release" content="v20.0.0-social-power"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="interactive-widget" content="resizes-content">
 <meta name="theme-color" content="#17212b">
-<title>Messenger Pulse — v13 Visual Polish</title>
+<title>Messenger Pulse — v20 Social Power</title>
 <link rel="preconnect" href="https://www.gstatic.com">
 <link rel="preconnect" href="https://messenger-fb4d0-default-rtdb.firebaseio.com">
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
@@ -1096,7 +1121,9 @@ body:not(.light-theme) #chatsListContainer .row-badge{
  padding:8px 12px 8px!important;gap:8px!important;
  background:linear-gradient(0deg,rgba(0,0,0,.86),rgba(0,0,0,.52) 78%,transparent)!important;
 }
-.story-reaction-row{display:none!important}
+.story-reaction-row{display:flex!important;justify-content:center!important;gap:7px!important;padding:0 2px!important}
+.story-reaction-row button{height:39px!important;min-width:0!important;flex:1 1 0!important;max-width:62px!important;border-radius:14px!important;font-size:21px!important;background:rgba(255,255,255,.13)!important;border:1px solid rgba(255,255,255,.18)!important}
+.story-reaction-row button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .story-reply-btn{
  height:42px!important;border-radius:22px!important;padding:0 7px 0 15px!important;
  background:rgba(255,255,255,.09)!important;border:1px solid rgba(255,255,255,.23)!important;
@@ -1797,6 +1824,73 @@ body.light-theme #screenHome #chatsListContainer .row-time{color:#727b87!importa
 #screenChatView .photo-loading-spinner{width:20px;height:20px;border:2px solid rgba(160,180,205,.24);border-top-color:var(--azure-2,#83bfff);border-radius:50%;animation:pulsePhotoSpin .8s linear infinite;}
 @keyframes pulsePhotoSpin{to{transform:rotate(360deg)}}
 
+
+/* ===== PULSE V17 — Premium UI refinement (CSS-only, backend untouched) ===== */
+:root{
+ --p17-ease:cubic-bezier(.2,.72,.25,1);
+ --p17-glow:color-mix(in srgb,var(--azure-2) 20%,transparent);
+ --p17-outline:color-mix(in srgb,var(--border) 85%,transparent);
+}
+html{scroll-behavior:smooth}
+body{background:radial-gradient(ellipse at 50% -18%,color-mix(in srgb,var(--azure) 17%,var(--bg)),var(--bg) 62%);}
+.app-container{border-inline:1px solid var(--p17-outline);box-shadow:0 0 55px #00000018;}
+.home-header{min-height:58px;padding:11px 15px 8px;}
+.home-title{letter-spacing:-.55px;font-size:23px;}
+.hcircle{width:40px;height:40px;border:1px solid var(--p17-outline);background:color-mix(in srgb,var(--surface-2) 52%,transparent);transition:transform .18s var(--p17-ease),background .18s,border-color .18s;}
+.hcircle:active{transform:scale(.92);}
+.search-pill{min-height:44px;border:1px solid var(--p17-outline);box-shadow:inset 0 1px 0 #ffffff08;}
+.search-pill input::placeholder,.composer-input::placeholder{color:var(--muted-2);}
+.telegram-folder-tabs{padding-block:10px 11px;gap:7px;}
+.telegram-folder-tabs button{min-height:38px;border:1px solid transparent;transition:background .18s,border-color .18s,transform .18s;}
+.telegram-folder-tabs button.active{border-color:color-mix(in srgb,var(--azure-2) 30%,transparent);box-shadow:0 3px 12px var(--p17-glow);}
+.stories-bar{scrollbar-width:none;}
+.story-ring{outline:1px solid #ffffff0d;outline-offset:2px;}
+#screenHome #chatsListContainer{padding:3px 0 12px;}
+#screenHome #chatsListContainer .chat-row{position:relative;isolation:isolate;}
+#screenHome #chatsListContainer .chat-row:focus-visible{outline:2px solid var(--azure-2);outline-offset:2px;}
+.chat-view-header{box-shadow:0 1px 0 var(--p17-outline);}
+#screenChatView .messages-area{scrollbar-width:thin;overscroll-behavior:contain;}
+#screenChatView .msg-bubble{transition:box-shadow .16s var(--p17-ease),transform .16s var(--p17-ease);}
+#screenChatView .msg-bubble:active{transform:scale(.995);}
+#screenChatView .msg-in{box-shadow:0 3px 12px #0000000c;border:1px solid var(--p17-outline);}
+#screenChatView .msg-out{box-shadow:0 4px 14px #00000013;}
+.composer-area{padding-bottom:max(8px,env(safe-area-inset-bottom));}
+.composer-pill{border:1px solid var(--p17-outline);box-shadow:0 5px 18px #00000018,inset 0 1px 0 #ffffff08;transition:border-color .18s,box-shadow .18s;}
+.composer-pill:focus-within{border-color:color-mix(in srgb,var(--azure-2) 55%,var(--p17-outline));box-shadow:0 0 0 3px var(--p17-glow),0 5px 18px #00000018;}
+.send-btn{transition:transform .16s var(--p17-ease),filter .16s;}
+.send-btn:active{transform:scale(.92);filter:brightness(1.08);}
+.bottom-nav{padding-bottom:max(5px,env(safe-area-inset-bottom));border-top:1px solid var(--p17-outline);background:color-mix(in srgb,var(--glass) 94%,transparent);backdrop-filter:var(--blur);}
+.nav-btn{min-height:56px;transition:color .18s,transform .18s var(--p17-ease);}
+.nav-btn:active{transform:translateY(1px) scale(.96);}
+.nav-btn.active{color:var(--azure-2);}
+.nav-btn.active svg{filter:drop-shadow(0 2px 6px var(--p17-glow));}
+.empty-state,.friends-empty,.feed-empty-card{border:1px dashed var(--p17-outline);border-radius:20px;background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 92%,var(--azure-2) 8%),var(--surface));}
+.card,.feed-card,.post-card{border-color:var(--p17-outline);}
+button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px solid var(--azure-2);outline-offset:3px;}
+input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid color-mix(in srgb,var(--azure-2) 70%,transparent);outline-offset:1px;}
+button:disabled{cursor:not-allowed;filter:saturate(.55);}
+@media(hover:hover) and (pointer:fine){
+ .hcircle:hover,.nav-btn:hover{background:color-mix(in srgb,var(--azure-2) 9%,transparent);}
+ .telegram-folder-tabs button:hover{border-color:var(--p17-outline);}
+ #screenHome #chatsListContainer .chat-row:hover{border-color:color-mix(in srgb,var(--azure-2) 30%,var(--p17-outline))!important;}
+}
+@media(min-width:700px){
+ body{padding:18px 0;}
+ .app-container{height:calc(100% - 36px);max-height:980px;border:1px solid var(--p17-outline);border-radius:25px;overflow:hidden;}
+}
+@media(max-width:380px){
+ .home-header{padding-inline:11px;}
+ .home-title{font-size:21px;}
+ .telegram-folder-tabs{padding-inline:9px;}
+ .bottom-nav .nav-btn{font-size:10px;}
+}
+@media(prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto;}
+ .hcircle,.telegram-folder-tabs button,#screenHome #chatsListContainer .chat-row,#screenChatView .msg-bubble,.send-btn,.nav-btn{transition:none!important;}
+ .hcircle:active,.nav-btn:active,#screenChatView .msg-bubble:active{transform:none!important;}
+}
+/* ===== end PULSE V17 refinement ===== */
+
 </style>
 
 <style id="pulse-dialog-theme">
@@ -2436,6 +2530,13 @@ button:disabled{cursor:default;filter:saturate(.65)}
 @media(prefers-reduced-motion:reduce){.pulse-health-panel,.pulse-health-trigger i{animation:none!important}.chat-row,.friends-person,.mus-row,.story-circle,.post-picker-card,.hm-item,.cm-item,.pulse-health-probe{transition:none!important}}
 </style>
 
+
+<style id="pulse-v20-social-power">
+.cm-reply-action{font-size:11px;color:var(--azure-2);margin-top:5px;padding:3px 0}.pulse-social-bell{position:relative;width:34px;height:34px;border-radius:12px;background:var(--surface-2);font-size:19px;color:var(--text)}.pulse-social-bell i{display:inline-flex;position:absolute;right:-3px;top:-3px;min-width:8px;height:8px;border-radius:99px;background:var(--danger);font-size:0}
+.pulse-post-reaction-line{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px 0}.pulse-post-reactions{display:flex;gap:5px}.pulse-post-reactions button{width:32px;height:32px;border-radius:10px;background:var(--surface-2);font-size:17px}.pulse-post-reactions button:active{transform:scale(.9)}.pulse-reaction-count{font-size:11px;color:var(--muted);padding:7px 9px;border-radius:9px;background:var(--surface-2)}.poll-results-link{display:block;margin:8px 0 0 auto;color:var(--azure-2);font-size:12px;font-weight:700;padding:5px 0}
+.pulse-social-modal{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.62);display:none;align-items:flex-end;justify-content:center;padding:14px}.pulse-social-modal.show{display:flex}.pulse-social-dialog{width:min(100%,520px);max-height:min(78vh,680px);overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:22px;padding:16px;box-shadow:var(--shadow)}.pulse-social-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.pulse-social-dialog>header b{font-size:17px}.pulse-social-dialog>header button{width:34px;height:34px;border-radius:50%;background:var(--surface-2);font-size:23px}.pulse-social-list{display:flex;flex-direction:column;gap:3px}.pulse-social-row{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--border)}.pulse-social-row>span:nth-child(2){min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}.pulse-social-row b{font-size:13px}.pulse-social-row small,.pulse-social-row time{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.pulse-social-row strong{font-size:21px}.pulse-social-avatar{width:36px;height:36px;flex-shrink:0;display:grid;place-items:center;border-radius:50%;background:var(--surface-2);font-weight:800}.pulse-social-empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:13px;line-height:1.5}.pulse-poll-results h3{font-size:15px;margin:2px 0 16px}.pulse-poll-result{margin:12px 0}.pulse-poll-result>div{display:flex;justify-content:space-between;gap:10px;font-size:13px}.pulse-poll-result>div span{color:var(--muted);white-space:nowrap}.pulse-poll-result>i{display:block;height:7px;margin-top:7px;border-radius:99px;background:var(--surface-2);overflow:hidden}.pulse-poll-result>i>b{display:block;height:100%;border-radius:99px;background:var(--azure-2)}.pulse-poll-results>small{display:block;color:var(--muted);margin-top:16px}
+</style>
+
 </head>
 <body>
 <div class="app-container">
@@ -2579,10 +2680,10 @@ button:disabled{cursor:default;filter:saturate(.65)}
 </div>
 <div class="modal-overlay" id="modalMyMusic" onclick="if(event.target===this)closeModal('modalMyMusic')">
   <div class="modal-sheet">
-    <div class="modal-title">Моя музыка</div>
+    <div class="modal-title">Моя музыка</div><div class="hint" style="padding:0 0 10px">Треки хранятся в локальной музыкальной библиотеке этого устройства.</div>
     <div class="hint" style="padding:0 4px 8px;text-align:center">Загруженные треки будут видны в твоём профиле. Другие пользователи смогут их включить.</div>
     <div class="card prof-music-card" id="myMusicList"><div class="hint" style="padding:8px 0">Пока пусто</div></div>
-    <input type="file" id="fileInputMyMusic" class="file-hidden" accept="audio/*" onchange="handleMyMusicFile(event)">
+    <input type="file" id="fileInputMyMusic" class="file-hidden" accept="audio/*" onchange="musHandleFiles(event)">
     <button class="btn-primary" onclick="$('fileInputMyMusic').click()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Добавить трек</button>
     <button class="secondary-btn" onclick="closeModal('modalMyMusic')">Закрыть</button>
   </div>
@@ -2756,8 +2857,12 @@ button:disabled{cursor:default;filter:saturate(.65)}
   </div>
   <div class="story-content" id="storyContent"></div>
   <div class="story-actions" id="storyActions">
-    <div class="story-reaction-row">
-      <button type="button" class="story-heart-btn" onclick="reactToCurrentStory('❤️')" aria-label="Нравится"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11A4.8 4.8 0 0 1 12 6.1a4.8 4.8 0 0 1 8.8 2.7Z"/></svg></button>
+    <button type="button" id="storyReactionListBtn" class="story-reply-btn" style="display:none;justify-content:center;margin-bottom:7px" onclick="viewCurrentStoryReactions()"><span>Кто отреагировал</span><b>♡</b></button>
+    <div class="story-reaction-row story-reaction-single">
+      <button type="button" class="story-heart-btn" onpointerdown="storyHeartPressStart(event)" onpointerup="storyHeartPressEnd(event)" onpointerleave="storyHeartPressEnd(event)" onpointercancel="storyHeartPressEnd(event)" onclick="storyHeartClick(event)" oncontextmenu="event.preventDefault()" aria-label="Нравится. Удерживай для других реакций" title="Нравится · удерживай для других реакций">❤️</button>
+      <div id="storyReactionPicker" class="story-reaction-picker" hidden>
+        <button type="button" onclick="storyChooseReaction(event,'😂')">😂</button><button type="button" onclick="storyChooseReaction(event,'😮')">😮</button><button type="button" onclick="storyChooseReaction(event,'🔥')">🔥</button><button type="button" onclick="storyChooseReaction(event,'👏')">👏</button>
+      </div>
     </div>
     <button type="button" class="story-reply-btn" onclick="replyToCurrentStory()">
       <span>Ответить на историю…</span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></b>
@@ -2810,7 +2915,7 @@ const PULSE_BASE64_TARGETS={photo:1200*1024,voice:900*1024,video:PULSE_BASE64_ME
 // Base64 remains a low-cost fallback; compress before enqueueing to reduce RTDB bandwidth.
 function pulseUploadLimit(kind){return PULSE_UPLOAD_LIMITS[kind]||PULSE_UPLOAD_LIMITS.photo;}
 function pulseCheckUpload(file,kind){if(!file)return false;const max=pulseUploadLimit(kind);if(file.size>max){showToast((kind==='video'?'Видео':kind==='music'?'Музыка':'Фото')+' больше '+(max/1024/1024)+' МБ');return false;}return true;}
-const APP_VERSION='v20.5.23-traffic-optimized';
+const APP_VERSION='v20.1.0-group-controls-fix';
 // Code map: Firebase/session + presence -> chat index -> message transport/cache
 // -> message rendering/gestures -> media vault/storage -> stories/feed -> settings.
 // Keep feature-specific helpers beside their listeners and avoid broad rewrites
@@ -2863,7 +2968,7 @@ let FEED_HTML='',FEED_LOADING=false,FEED_NEW=0,LAST_FEED_VIEW=parseInt(localStor
 let POST_TYPE='photo',POST_DATA=null,POST_PUBLISHING=false;
 let CURRENT_STORY_UID=null;
 let MY_MUSIC_PLAYER=null;
-let POST_LIKES={},POST_COMMENTS={},POST_VIEWS={},CM_PID=null,CM_POST=null,likesRef=null,commentsRef=null,viewsRef=null;const POST_SOCIAL_LOADED={};
+let POST_LIKES={},POST_COMMENTS={},POST_VIEWS={},CM_PID=null,CM_POST=null,CM_REPLY_TO=null,likesRef=null,commentsRef=null,viewsRef=null;const POST_SOCIAL_LOADED={};
 const PENDING_LIKE={};
 let VIEWED_LOCAL={};try{VIEWED_LOCAL=JSON.parse(localStorage.getItem('p2p_viewed_posts')||'{}');}catch(e){VIEWED_LOCAL={};}
 let MP_QUEUE=[],MP_IDX=0,MP_AUDIO=null,MP_PLAYING=false;
@@ -3530,7 +3635,7 @@ const scrim=document.createElement('div');scrim.className='vid-scrim';const meta
 w.onclick=e=>{e.stopPropagation();openVideoViewer(m,key,m.ts);};
 div.appendChild(w);appendReactions(div,m);if(isMe)applyTicks(meta);return div;}else div.insertAdjacentHTML('beforeend','<div class="media-stub">📹 Видеосообщение</div>');}
 else if(m.kind==='movie'){if(m.videoBase64||m.videoUrl||m.mediaRef){const w=document.createElement('div');w.className='msg-movie';const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='none';let retried=false;v.addEventListener('error',()=>{if(!retried){retried=true;v.src=m.videoBase64||m.videoUrl;v.load();}else{mediaVaultGetMessage(CURRENT_CHAT_ID,key).then(rec=>{if(rec&&rec.blob&&document.body.contains(w)){const local=URL.createObjectURL(rec.blob);MEDIA_URLS['offline_'+key]=local;v.src=local;v.load();}}).catch(()=>{});}});v.addEventListener('loadeddata',()=>{try{v.currentTime=0.1;}catch(e){}});v.addEventListener('play',()=>mediaVaultCacheMessage(m,CURRENT_CHAT_ID,key),{once:true});v.src=mediaUrl(m,key);w.appendChild(v);const hint=document.createElement('div');hint.className='mov-play';hint.innerHTML='<svg viewBox="0 0 24 24"><polygon points="8 5 20 12 8 19 8 5"/></svg>';w.appendChild(hint);const dur=document.createElement('span');dur.className='mov-dur';dur.textContent=m.duration||'';w.appendChild(dur);const meta=document.createElement('div');meta.className='msg-meta';meta.setAttribute('data-ts',m.ts||0);meta.innerHTML='<span>'+(m.edited?'<span class="edited-tag">изменено</span>':'')+fmtTime(m.ts)+'</span>'+(isMe?'<span class="ticks">'+checkSvg(false)+'</span>':'');w.appendChild(meta);w.onclick=e=>{e.stopPropagation();openVideoViewer(m,key,m.ts);};div.appendChild(w);appendReactions(div,m);if(isMe)applyTicks(meta);return div;}else div.insertAdjacentHTML('beforeend','<div class="media-stub">🎬 Видео</div>');}
-else if(m.kind==='poll'){const poll=m.poll||{},votes=poll.votes||{},options=Array.isArray(poll.options)?poll.options:[],total=Object.keys(votes).length,mine=votes[USER_DATA.username];const card=document.createElement('div');card.className='poll-card';['pointerdown','pointerup','pointercancel','click'].forEach(type=>card.addEventListener(type,e=>e.stopPropagation()));card.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();});const title=document.createElement('div');title.className='poll-title';title.textContent=poll.question||'Опрос';card.appendChild(title);options.forEach((opt,i)=>{const count=Object.values(votes).filter(v=>Number(v)===i).length;const b=document.createElement('button');b.type='button';b.className='poll-option'+(Number(mine)===i?' mine':'');const label=document.createElement('span');label.textContent=opt;const stat=document.createElement('small');stat.textContent=count+(total?' · '+Math.round(count/total*100)+'%':'');b.appendChild(label);b.appendChild(stat);b.onclick=e=>{e.stopPropagation();voteInPoll(key,i);};card.appendChild(b);});const foot=document.createElement('div');foot.className='poll-foot';foot.textContent=total+' голосов · '+(mine===undefined?'Выбери вариант':'твой голос учтён');card.appendChild(foot);div.appendChild(card);}
+else if(m.kind==='poll'){const poll=m.poll||{},votes=poll.votes||{},options=Array.isArray(poll.options)?poll.options:[],total=Object.keys(votes).length,mine=votes[USER_DATA.username];const card=document.createElement('div');card.className='poll-card';['pointerdown','pointerup','pointercancel','click'].forEach(type=>card.addEventListener(type,e=>e.stopPropagation()));card.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();});const title=document.createElement('div');title.className='poll-title';title.textContent=poll.question||'Опрос';card.appendChild(title);options.forEach((opt,i)=>{const count=Object.values(votes).filter(v=>Number(v)===i).length;const b=document.createElement('button');b.type='button';b.className='poll-option'+(Number(mine)===i?' mine':'');const label=document.createElement('span');label.textContent=opt;const stat=document.createElement('small');stat.textContent=count+(total?' · '+Math.round(count/total*100)+'%':'');b.appendChild(label);b.appendChild(stat);b.onclick=e=>{e.stopPropagation();voteInPoll(key,i);};card.appendChild(b);});const foot=document.createElement('div');foot.className='poll-foot';foot.textContent=total+' голосов · '+(mine===undefined?'Выбери вариант':'твой голос учтён');card.appendChild(foot);const results=document.createElement('button');results.type='button';results.className='poll-results-link';results.textContent='Подробные результаты';results.onclick=e=>{e.stopPropagation();showPollResults(key);};card.appendChild(results);div.appendChild(card);}
 else if(m.kind==='file'){const w=document.createElement('div');w.className='msg-file';const ic=document.createElement('div');ic.className='file-icon';ic.innerHTML='<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';const col=document.createElement('div');col.className='file-col';const nm=document.createElement('div');nm.className='file-name';nm.textContent=m.fileName||'Файл';const sz=document.createElement('div');sz.className='file-size';const ext=(m.fileName||'').split('.').pop();sz.textContent=fmtSize(m.fileSize||0)+(ext&&ext.length<=5?' '+ext.toUpperCase():'');col.appendChild(nm);col.appendChild(sz);if(dlHas(dlIdOf(CURRENT_CHAT_ID,key)))ic.insertAdjacentHTML('beforeend',DL_OK_SVG);w.appendChild(ic);w.appendChild(col);w.onclick=e=>{e.stopPropagation();fileTap(m,key);};div.appendChild(w);}
 else{const t=document.createElement('span');t.className='msg-text';t.textContent=m.text||'';div.appendChild(t);}
 if(m.musicBase64){const mw=document.createElement('div');mw.className='feed-music';mw.style.margin='6px 0 0 0';mw.style.background='rgba(255,255,255,.12)';mw.dataset.musicKey=m.id||m.k||'';mw.innerHTML='<div class="fm-play"><svg viewBox="0 0 24 24"><polygon points="7 4 21 12 7 20 7 4"/></svg></div><div class="fm-info"><div class="fm-name">'+esc(m.musicName||'Музыка')+'</div><div class="fm-sub">нажми, чтобы включить</div></div><div class="fm-wave"><span></span><span></span><span></span><span></span></div>';mw.onclick=e=>{e.stopPropagation();toggleMusicPlay(m,mw);};div.appendChild(mw);}
@@ -4253,11 +4358,12 @@ async function openGroupInfo(){
   const rows=mem.map(id=>{
    const u=FRIENDS_CACHE[id]||{name:id},role=id===owner?'Создатель':(c.admins&&c.admins[id]?'Администратор':'');
    const online=u.online===true,sub=(id!==USER_DATA.username&&!u.lastSeen&&u.online!==true)?'<span class="presence-connecting">Соединение</span>':(online?'в сети':formatLastSeen(u.lastSeen));
-   const controls=canManage&&id!==owner?'<div class="group-member-controls">'+(isOwner?'<button onclick="groupToggleAdmin(\''+id+'\')">'+groupSvg('admin')+(c.admins&&c.admins[id]?'Снять админа':'Назначить админом')+'</button>':'')+'<button onclick="groupToggleRestriction(\''+id+'\')">'+groupSvg('mute')+(c.restrictions&&Number(c.restrictions[id]||0)>Date.now()?'Снять мут':'Мут на 1 час')+'</button><button class="danger" onclick="groupRemoveMember(\''+id+'\')">'+groupSvg('remove')+'Удалить</button></div>':'';
-   return '<div class="group-tg-member"><span class="friends-avatar" style="background:'+avatarGrad(id)+'">'+(id===USER_DATA.username?avaInner(USER_DATA):avaInner(u))+'<i class="friends-presence '+(online?'online':'')+'"></i></span><span class="friends-person-main"><b>'+esc(u.name||id)+(id===USER_DATA.username?' (вы)':'')+'</b><small>'+(role?esc(role)+' · ':'')+(typeof sub==='string'&&sub.indexOf('presence-connecting')>=0?sub:esc(sub))+'</small></span>'+(role?'<span class="group-role">'+esc(role)+'</span>':'')+'</div>'+controls;
+   const controls=canManage&&id!==owner?'<div class="group-member-controls" id="groupMemberActions_'+esc(id)+'" hidden>'+(isOwner?'<button onclick="groupToggleAdmin(\''+id+'\')">'+groupSvg('admin')+(c.admins&&c.admins[id]?'Снять админа':'Назначить админом')+'</button>':'')+'<button onclick="groupToggleRestriction(\''+id+'\')">'+groupSvg('mute')+(c.restrictions&&Number(c.restrictions[id]||0)>Date.now()?'Снять мут':'Мут на 1 час')+'</button><button class="danger" onclick="groupRemoveMember(\''+id+'\')">'+groupSvg('remove')+'Удалить</button></div>':'';
+   const more=canManage&&id!==owner?'<button type="button" class="group-member-more" aria-label="Действия с участником" aria-expanded="false" onclick="toggleGroupMemberActions(\''+id+'\',this)">⋯</button>':'';
+   return '<div class="group-member-entry"><div class="group-tg-member"><span class="friends-avatar" style="background:'+avatarGrad(id)+'">'+(id===USER_DATA.username?avaInner(USER_DATA):avaInner(u))+'<i class="friends-presence '+(online?'online':'')+'"></i></span><span class="friends-person-main"><b>'+esc(u.name||id)+(id===USER_DATA.username?' (вы)':'')+'</b><small>'+(role?esc(role)+' · ':'')+(typeof sub==='string'&&sub.indexOf('presence-connecting')>=0?sub:esc(sub))+'</small></span>'+(role?'<span class="group-role">'+esc(role)+'</span>':'')+more+'</div>'+controls+'</div>';
   }).join('');
   const title=esc(c.title||'Беседа'),muted=!!MUTED[cid],onlineCount=mem.filter(id=>{const u=FRIENDS_CACHE[id]||{};return u.online===true&&!u.privacyHidden;}).length;
-  const html='<div class="group-tg-page"><input id="groupAvatarFile" type="file" accept="image/*" hidden onchange="handleGroupAvatarFile(this)"><div class="group-tg-hero"><div class="group-tg-avatar">'+groupAvatarHTML(c)+'</div><h2>'+title+'</h2><p>'+mem.length+' участников, '+onlineCount+' в сети</p></div><div class="group-tg-actions"><button onclick="closeSheets()"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-1 3.8 8.5 8.5 0 0 1-7.5 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>Чат</button><button onclick="toggleChatMute()"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M10 21h4"/><path d="'+(muted?'M4 4l16 16':'M9 21a3 3 0 0 0 6 0')+'"/></svg>'+(muted?'Без звука':'Звук')+'</button><button onclick="openStoryCreator(\''+cid+'\')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Новая история</button><button onclick="groupLeave()"><svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>Покинуть</button></div><div class="group-tg-card"><button class="group-tg-add" onclick="openSheet(\'groupaddmembers\',\''+cid+'\')"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6"/></svg>Добавить участников</button>'+rows+'</div><div class="group-tg-tabs"><button class="active" data-group-tab="media" onclick="groupSetTab(\'media\')">Медиа</button><button data-group-tab="files" onclick="groupSetTab(\'files\')">Файлы</button><button data-group-tab="links" onclick="groupSetTab(\'links\')">Ссылки</button><button data-group-tab="music" onclick="groupSetTab(\'music\')">Музыка</button></div><div id="groupTgTabContent"><div class="group-tg-empty">Загружаю материалы беседы…</div></div></div>';
+  const html='<div class="group-tg-page"><input id="groupAvatarFile" type="file" accept="image/*" hidden onchange="handleGroupAvatarFile(this)"><div class="group-tg-hero"><div class="group-tg-avatar">'+groupAvatarHTML(c)+'</div><h2>'+title+'</h2><p>'+mem.length+' участников, '+onlineCount+' в сети</p></div><div class="group-tg-actions"><button onclick="closeSheets()"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-1 3.8 8.5 8.5 0 0 1-7.5 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>Чат</button><button onclick="toggleChatMute()"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M10 21h4"/><path d="'+(muted?'M4 4l16 16':'M9 21a3 3 0 0 0 6 0')+'"/></svg>'+(muted?'Без звука':'Звук')+'</button><button onclick="openStoryCreator(\''+cid+'\')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Новая история</button><button onclick="openSheet(\'newpoll\')"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></svg>Опрос</button><button onclick="groupLeave()"><svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>Покинуть</button></div><div class="group-tg-card"><button class="group-tg-add" onclick="openSheet(\'groupaddmembers\',\''+cid+'\')"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6"/></svg>Добавить участников</button>'+rows+'</div><div class="group-tg-tabs"><button class="active" data-group-tab="media" onclick="groupSetTab(\'media\')">Медиа</button><button data-group-tab="files" onclick="groupSetTab(\'files\')">Файлы</button><button data-group-tab="links" onclick="groupSetTab(\'links\')">Ссылки</button><button data-group-tab="music" onclick="groupSetTab(\'music\')">Музыка</button></div><div id="groupTgTabContent"><div class="group-tg-empty">Загружаю материалы беседы…</div></div></div>';
   SHEET_STACK[SHEET_STACK.length-1].param={title:c.title||'Беседа',html};renderSheet();
   setTimeout(()=>groupSetTab('media'),30);
  }catch(e){console.error(e);if(SHEET_STACK.length&&SHEET_STACK[SHEET_STACK.length-1].name==='groupinfo')SHEET_STACK[SHEET_STACK.length-1].param={title:'Информация о беседе',html:'<div class="posts-empty"><b>Не удалось загрузить беседу</b><br>Проверь соединение и попробуй ещё раз.<br><button class="btn-primary" style="margin-top:12px" onclick="openGroupInfo()">Повторить</button></div>'};if(SHEET_STACK.length&&SHEET_STACK[SHEET_STACK.length-1].name==='groupinfo')renderSheet();else showToast('Не удалось открыть информацию о беседе');}
@@ -4826,7 +4932,7 @@ function showCurrentStory(){
  if(story.kind==='photo'){const im=document.createElement('img');im.src=story.img;content.appendChild(im);}
  else if(story.kind==='video'){const v=document.createElement('video');v.src=mediaUrl(story,story.k||('my'+STORY_IDX));v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';v.muted=false;STORY_VID=v;v.addEventListener('loadedmetadata',()=>{if(renderToken!==STORY_RENDER_TOKEN||STORY_VID!==v)return;const d=v.duration;STORY_DUR=(isFinite(d)&&d>0)?Math.min(d*1000,90000):5000;});v.addEventListener('ended',()=>{if(renderToken===STORY_RENDER_TOKEN&&STORY_VID===v&&STORY_ON&&!STORY_PAUSED)nextStory();});content.appendChild(v);const playAttempt=v.play();if(playAttempt&&playAttempt.catch)playAttempt.catch(()=>{});}
  if(story.musicBase64){const mu=document.createElement('div');mu.className='story-music';mu.innerHTML='<svg viewBox="0 0 24 24" style="width:15px;height:15px;stroke:#fff;fill:none;stroke-width:1.8;flex-shrink:0"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'+esc(story.musicName||'Музыка');content.appendChild(mu);const audio=new Audio(story.musicBase64);audio.loop=true;audio.play().catch(()=>{});STORY_AUDIO=audio;}
- const del=$('storyDelBtn');if(del)del.style.display=(userStories.uid===USER_DATA.username)?'flex':'none';
+ const del=$('storyDelBtn');if(del)del.style.display=(userStories.uid===USER_DATA.username)?'flex':'none';const reactionListBtn=$('storyReactionListBtn');if(reactionListBtn)reactionListBtn.style.display=(userStories.uid===USER_DATA.username)?'flex':'none';
  STORY_ON=true;STORY_LAST=0;STORY_RAF=requestAnimationFrame(storyLoop);
 }
 function reactToCurrentStory(emoji){
@@ -4922,7 +5028,7 @@ sv.addEventListener('pointerleave',()=>storyResume());}
 /* ===== лента + хелперы ===== */
 function storiesCirclesHtml(){const hasMy=Object.keys(USER_DATA.stories||{}).some(k=>{const s=USER_DATA.stories[k];return Date.now()-s.ts<86400000;});let html='<div class="story-circle" onclick="handleMyStoryTap()"><div class="story-ring'+(hasMy?'':' add')+'"><div style="width:48px;height:48px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:20px;overflow:hidden">'+avaInner(USER_DATA)+'</div></div><span class="story-name">Моя история</span></div>';STORIES.forEach(s=>{const hasUnviewed=s.stories.some(st=>!s.viewed[st.k]);html+='<div class="story-circle" onclick="openStoryViewer(\''+s.uid+'\')"><div class="story-ring'+(hasUnviewed?'':' viewed')+'">'+avaInner(s.user)+'</div><span class="story-name">'+esc(s.user.name||s.uid)+'</span></div>';});if(hasMy)html='<button class="story-circle" onclick="openStoryCreator()"><span class="story-ring" style="color:white;font-size:26px">+</span><span class="story-name">Добавить</span></button>'+html;return html;}
 function timelineHead(){
- return '<section class="feed-top-panel"><div class="feed-topline"><span class="feed-kicker">ТВОЁ ПРОСТРАНСТВО</span><span class="feed-live"><i></i> Pulse</span></div>'+feedStoriesHtml()+'<button class="quickPost" onclick="openPostPicker();setPostType(\'text\')"><span class="row-avatar">'+avaInner(USER_DATA)+'</span><span class="quickPost-copy"><b>Что нового?</b><small>Поделись моментом с друзьями</small></span><strong aria-label="Создать публикацию">＋</strong></button></section><div id="feedLoadState" class="feed-load-state" hidden>Обновляем ленту…</div>';
+ return '<section class="feed-top-panel"><div class="feed-topline"><span class="feed-kicker">ТВОЁ ПРОСТРАНСТВО</span><span style="display:flex;align-items:center;gap:8px"><button type="button" class="pulse-social-bell" onclick="openPulseSocialNotifications()" aria-label="Уведомления">♧ <i id="pulseSocialNotifCount"></i></button><span class="feed-live"><i></i> Pulse</span></span></div>'+feedStoriesHtml()+'<button class="quickPost" onclick="openPostPicker();setPostType(\'text\')"><span class="row-avatar">'+avaInner(USER_DATA)+'</span><span class="quickPost-copy"><b>Что нового?</b><small>Поделись моментом с друзьями</small></span><strong aria-label="Создать публикацию">＋</strong></button></section><div id="feedLoadState" class="feed-load-state" hidden>Обновляем ленту…</div>';
 }
 function feedStoriesHtml(){return FEED_SHOW_STORIES?'<div class="stories-bar" id="feedStoriesBar">'+storiesCirclesHtml()+'</div>':'';}
 function sendMovieUrl(videoUrl,dur,mime,size){if(!CURRENT_CHAT_ID||!videoUrl||!canSendInCurrentChat())return;const cid=CURRENT_CHAT_ID,id=db.ref().push().key,ts=Date.now();const msg={id,text:'',senderId:USER_DATA.username,ts,kind:'movie',videoUrl,mime:mime||'video/mp4',duration:fmtDur(dur),durationSecs:dur||0,videoSize:size||0};db.ref('messages/'+cid+'/'+id).set(msg).then(()=>{const up={};up['chats/'+cid+'/lastMessage']={text:'🎬 Видео',ts,senderId:USER_DATA.username,kind:'movie'};bumpUnread(cid,up);NOTIFIED[cid]=ts;showToast('Видео отправлено');setTimeout(()=>scrollBottom(true),60);}).catch(()=>showToast('Не удалось отправить видео'));}
@@ -4933,8 +5039,8 @@ function fmtFeedTime(ts){const d=Date.now()-ts;if(d<60000)return'только ч
 function toggleFeedVideo(wrap){const v=wrap.querySelector('video');const ov=wrap.querySelector('.fv-overlay');if(!v)return;if(v.paused){v.muted=false;const pr=v.play();if(pr&&pr.catch)pr.catch(()=>{});if(ov)ov.classList.add('fv-hide');}else{v.pause();if(ov)ov.classList.remove('fv-hide');}}
 function feedCard(pid,u,p){
  let media='';
- if(p.kind==='video'){media='<div class="feed-video-wrap" onclick="toggleFeedVideo(this)"><video class="feed-img" src="'+p.videoBase64+'" muted playsinline loop preload="metadata" onloadeddata="this.currentTime=0.5"></video><div class="fv-overlay"><svg viewBox="0 0 24 24"><polygon points="8 5 20 12 8 19 8 5"/></svg></div></div>';}
- else if(p.kind==='photo'){media='<img class="feed-img" src="'+p.img+'" onclick="openPhotoViewer(\''+p.img.replace(/'/g,'\\\'')+'\','+(p.ts||0)+')" alt="" onerror="this.style.display=\'none\'">';}
+ if(p.kind==='video'){media='<div class="feed-video-wrap" onclick="toggleFeedVideo(this)"><video class="feed-img" src="'+p.videoBase64+'" muted playsinline loop preload="none" onloadeddata="this.currentTime=0.5"></video><div class="fv-overlay"><svg viewBox="0 0 24 24"><polygon points="8 5 20 12 8 19 8 5"/></svg></div></div>';}
+ else if(p.kind==='photo'){media='<img class="feed-img" loading="lazy" decoding="async" src="'+p.img+'" onclick="openPhotoViewer(\''+p.img.replace(/'/g,'\\\'')+'\','+(p.ts||0)+')" alt="" onerror="this.style.display=\'none\'">';}
  else if(p.kind==='text'&&p.text){media='<div style="padding:14px 16px;font-size:15px;line-height:1.45;background:var(--surface-2);white-space:pre-wrap;word-wrap:break-word;">'+esc(p.text)+'</div>';}
  const cap=(p.caption&&!(p.kind==='text'&&String(p.caption).trim()===String(p.text||'').trim()))?'<div style="padding:8px 16px 12px;font-size:14px;color:var(--muted);line-height:1.4;">'+esc(p.caption)+'</div>':'';
  let musicHtml='';
@@ -4945,7 +5051,7 @@ function feedCard(pid,u,p){
  const vc=getViewsCount(pid,p.k);
  const isMine=pid===USER_DATA.username;
  const moreBtn=isMine?'<button class="pa-more" onclick="event.stopPropagation();openPostMenu(\''+p.k+'\')" title="Меню поста"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/></svg></button>':'';
- return'<div class="card feed-card"><div class="contact-row" onclick="openUserProfile(\''+pid+'\')"><span class="row-avatar" style="width:40px;height:40px;font-size:18px;background:'+avatarGrad(pid)+'">'+avaInner(u)+'</span><span class="srow-main"><span class="srow-title">'+esc(u.name||pid)+(isMine?' <span style="color:var(--azure-2);font-size:11px">(ты)</span>':'')+'</span><span class="srow-sub">@'+esc(pid)+' · '+fmtFeedTime(p.ts)+'</span></span>'+moreBtn+'</div>'+cap+media+musicHtml+'<div class="post-actions"><button class="pa-btn like'+(liked?' liked':'')+'" data-pid="'+pid+'" data-post="'+p.k+'" onclick="toggleLike(\''+pid+'\',\''+p.k+'\')"><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg><span class="pa-count">'+(lc?String(lc):'')+'</span></button><button class="pa-btn comment" data-pid="'+pid+'" data-post="'+p.k+'" onclick="openComments(\''+pid+'\',\''+p.k+'\')"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="pa-count">'+(cc?String(cc):'')+'</span></button><span class="pa-btn views" data-pid="'+pid+'" data-post="'+p.k+'"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span class="pa-count">'+(vc?String(vc):'')+'</span></span></div></div>';
+ return'<div class="card feed-card"><div class="contact-row" onclick="openUserProfile(\''+pid+'\')"><span class="row-avatar" style="width:40px;height:40px;font-size:18px;background:'+avatarGrad(pid)+'">'+avaInner(u)+'</span><span class="srow-main"><span class="srow-title">'+esc(u.name||pid)+(isMine?' <span style="color:var(--azure-2);font-size:11px">(ты)</span>':'')+'</span><span class="srow-sub">@'+esc(pid)+' · '+fmtFeedTime(p.ts)+'</span></span>'+moreBtn+'</div>'+cap+media+musicHtml+'<div class="post-actions"><button class="pa-btn like'+(liked?' liked':'')+'" data-pid="'+pid+'" data-post="'+p.k+'" onpointerdown="postLikeHoldStart(event,this,\''+pid+'\',\''+p.k+'\')" onpointerup="postLikeHoldEnd(event)" onpointerleave="postLikeHoldEnd(event)" onpointercancel="postLikeHoldEnd(event)" onclick="postLikeClick(event,\''+pid+'\',\''+p.k+'\')"><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg><span class="pa-count">'+(lc?String(lc):'')+'</span></button><button class="pa-btn comment" data-pid="'+pid+'" data-post="'+p.k+'" onclick="openComments(\''+pid+'\',\''+p.k+'\')"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="pa-count">'+(cc?String(cc):'')+'</span></button><span class="pa-btn views" data-pid="'+pid+'" data-post="'+p.k+'"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><span class="pa-count">'+(vc?String(vc):'')+'</span></span></div></div>';
 }
 function refreshFeed(){if(FEED_LOADING)return;FEED_LOADING=true;const box=$('feedLoadState');if(box){box.hidden=false;box.textContent='Обновляем ленту…';}loadFeed().then(()=>{FEED_LOADING=false;}).catch(err=>{FEED_LOADING=false;console.warn('Feed load failed',err);const b=$('feedLoadState');if(b){b.hidden=false;b.textContent='Не удалось обновить ленту. Проверь соединение и попробуй ещё раз.';}});}
 async function loadFeed(){
@@ -4970,11 +5076,16 @@ async function loadFeed(){
   }catch(e){failed++;}
  }));
  if(token!==FEED_LOAD_TOKEN)return;all.sort((a,b)=>(b.ts||0)-(a.ts||0));
+ // Paint the timeline as soon as post data is available. Social counters are
+ // hydrated afterwards, so slow likes/comments reads no longer block opening Feed.
+ const earlyPostsHtml=all.length?all.map(x=>{if(x.pid!==USER_DATA.username)recordView(x.pid,x.k);return feedCard(x.pid,x.u,x);}).join(''):'';
+ FEED_HTML=earlyPostsHtml||'<div class="feed-empty-card"><div class="feed-empty-icon">✦</div><b>Лента пока ждёт твоих историй</b><span>Опубликуй фото, видео или мысль — друзья увидят это здесь.</span><button onclick="openPostPicker();setPostType(\'text\')">＋ Создать публикацию</button></div>';
+ const earlyTop=SHEET_STACK[SHEET_STACK.length-1];if(earlyTop&&earlyTop.name==='feed'){const earlyBody=$('sheetBody');if(earlyBody){earlyBody.innerHTML=timelineHead()+FEED_HTML;}}
  // Fetch social counters only for the visible top 30 posts, in bounded batches.
  const socialPosts=all.slice(0,30);for(let i=0;i<socialPosts.length;i+=6){await Promise.all(socialPosts.slice(i,i+6).map(x=>loadPostSocial(x.pid,x.k)));if(token!==FEED_LOAD_TOKEN)return;}
  let storiesFlat=[];if(FEED_SHOW_STORIES){const now=Date.now();const storyOwners=[...new Set([USER_DATA.username,...fr])];const batches=[];for(let i=0;i<storyOwners.length;i+=6)batches.push(storyOwners.slice(i,i+6));try{for(const batch of batches){const rows=await Promise.all(batch.map(async uid=>{try{const snap=await db.ref('stories/'+uid).once('value');return {uid,data:snap.val()||{}};}catch(e){failed++;return {uid,data:{}};}}));if(token!==FEED_LOAD_TOKEN)return;rows.forEach(row=>{const uid=row.uid,sv=row.data,user=uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[uid]||{name:uid,avatar:'👤'});Object.keys(sv).forEach(k=>{const x=sv[k];if(x&&now-(x.ts||0)<86400000)storiesFlat.push({uid,user,story:Object.assign({k:k},x)});});});}}catch(e){failed++;}storiesFlat.sort((a,b)=>(b.story.ts||0)-(a.story.ts||0));FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length+storiesFlat.filter(x=>x.story.ts>LAST_FEED_VIEW).length;}else FEED_NEW=all.filter(x=>x.ts>LAST_FEED_VIEW).length;
  updateFeedBadge();const postsHtml=all.length?all.map(x=>{if(x.pid!==USER_DATA.username)recordView(x.pid,x.k);return feedCard(x.pid,x.u,x);}).join(''):'';FEED_HTML=postsHtml||'<div class="feed-empty-card"><div class="feed-empty-icon">✦</div><b>Лента пока ждёт твоих историй</b><span>Опубликуй фото, видео или мысль — друзья увидят это здесь.</span><button onclick="openPostPicker();setPostType(\'text\')">＋ Создать публикацию</button></div>';
- const top=SHEET_STACK[SHEET_STACK.length-1];if(top&&top.name==='feed'){const body=$('sheetBody');if(body){body.innerHTML=timelineHead()+FEED_HTML;const state=$('feedLoadState');if(state){state.hidden=failed===0;state.textContent=failed?'Часть публикаций не загрузилась. Проверь доступ к данным или соединение.':'';}}}
+ const top=SHEET_STACK[SHEET_STACK.length-1];if(top&&top.name==='feed'){const body=$('sheetBody');if(body){const oldScroll=body.scrollTop;body.innerHTML=timelineHead()+FEED_HTML;body.scrollTop=oldScroll;const state=$('feedLoadState');if(state){state.hidden=failed===0;state.textContent=failed?'Часть публикаций не загрузилась. Проверь доступ к данным или соединение.':'';}}}
 }
 function invalidateFeedSource(uid){if(uid)delete FEED_SOURCE_CACHE[uid];}
 
@@ -5031,28 +5142,30 @@ function refreshPostCounters(){
  document.querySelectorAll('.pa-btn.views').forEach(b=>{const pid=b.dataset.pid,post=b.dataset.post;if(!pid||!post)return;const n=getViewsCount(pid,post);const c=b.querySelector('.pa-count');if(c)c.textContent=n?String(n):'';});
 }
 async function openComments(pid,postId){
- CM_PID=pid;CM_POST=postId;
+ CM_PID=pid;CM_POST=postId;CM_REPLY_TO=null;const replyInput=$('cmInput');if(replyInput)replyInput.placeholder='Написать комментарий…';
  $('commentsList').innerHTML='<div class="cm-empty">Загрузка…</div>';
  $('modalComments').classList.add('show');
  setTimeout(()=>$('cmInput').focus(),300);
  try{const snap=await db.ref('postComments/'+pid+'/'+postId).once('value');if(CM_PID!==pid||CM_POST!==postId)return;POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_COMMENTS[pid][postId]=snap.val()||{};renderComments();refreshPostCounters();}catch(e){$('commentsList').innerHTML='<div class="cm-empty">Не удалось загрузить комментарии.</div>';}
 }
-function closeCommentsModal(){CM_PID=null;CM_POST=null;$('modalComments').classList.remove('show');}
+function closeCommentsModal(){CM_PID=null;CM_POST=null;CM_REPLY_TO=null;$('modalComments').classList.remove('show');}
 function renderComments(){
  if(!CM_PID||!CM_POST)return;
  const o=(POST_COMMENTS[CM_PID]||{})[CM_POST]||{};
  const arr=Object.keys(o).map(k=>Object.assign({k:k},o[k])).sort((a,b)=>(a.ts||0)-(b.ts||0));
  const list=$('commentsList');
  if(!arr.length){list.innerHTML='<div class="cm-empty">Комментариев пока нет.<br>Будь первым!</div>';return;}
- list.innerHTML=arr.map(c=>{const u=c.uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[c.uid]||{name:c.name||c.uid,avatar:'👤'});return'<div class="cm-item"><span class="row-avatar" style="background:'+avatarGrad(c.uid)+'">'+avaInner(u)+'</span><div class="cm-body"><div class="cm-head"><span class="cm-name">'+esc(u.name||c.uid)+'</span><span class="cm-time">'+fmtFeedTime(c.ts)+'</span></div><div class="cm-text">'+esc(c.text)+'</div></div></div>';}).join('');
+ list.innerHTML=arr.map(c=>{const u=c.uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[c.uid]||{name:c.name||c.uid,avatar:'👤'});const parent=c.replyTo?arr.find(x=>x.k===c.replyTo):null;return'<div class="cm-item"><span class="row-avatar" style="background:'+avatarGrad(c.uid)+'">'+avaInner(u)+'</span><div class="cm-body"><div class="cm-head"><span class="cm-name">'+esc(u.name||c.uid)+'</span><span class="cm-time">'+fmtFeedTime(c.ts)+'</span></div>'+(parent?'<div class="cm-reply-context">↳ '+esc((FRIENDS_CACHE[parent.uid]||{}).name||parent.name||parent.uid)+': '+esc(String(parent.text||'').slice(0,90))+'</div>':'')+'<div class="cm-text">'+esc(c.text)+'</div><button type="button" class="cm-reply-action" data-comment-id="'+esc(c.k)+'" data-comment-text="'+esc(String(c.text||'').slice(0,100))+'">Ответить</button></div></div>';}).join('');
+ list.querySelectorAll('.cm-reply-action').forEach(btn=>btn.addEventListener('click',()=>replyToPostComment(btn.dataset.commentId,btn.dataset.commentText)));
  list.scrollTop=list.scrollHeight;
 }
+function replyToPostComment(id,text){CM_REPLY_TO=id||null;const inp=$('cmInput');if(inp){inp.placeholder=CM_REPLY_TO?'Ответ на комментарий: '+String(text||'').slice(0,55):'Написать комментарий…';inp.focus();}showToast('Ответ будет связан с комментарием');}
 function sendComment(){
  const inp=$('cmInput');const text=(inp.value||'').trim();
  if(!text||!CM_PID||!CM_POST)return;
  inp.value='';
  const id=db.ref().push().key;
- const pid=CM_PID,postId=CM_POST,entry={text:text,ts:Date.now(),uid:USER_DATA.username,name:USER_DATA.name||USER_DATA.username};
+ const pid=CM_PID,postId=CM_POST,entry={text:text,ts:Date.now(),uid:USER_DATA.username,name:USER_DATA.name||USER_DATA.username};if(CM_REPLY_TO)entry.replyTo=CM_REPLY_TO;CM_REPLY_TO=null;inp.placeholder='Написать комментарий…';
  db.ref('postComments/'+pid+'/'+postId+'/'+id).set(entry).then(()=>{POST_COMMENTS[pid]=POST_COMMENTS[pid]||{};POST_COMMENTS[pid][postId]=POST_COMMENTS[pid][postId]||{};POST_COMMENTS[pid][postId][id]=entry;refreshPostCounters();if(CM_PID===pid&&CM_POST===postId)renderComments();}).catch(()=>{showToast('Не удалось отправить');inp.value=text;});
 }
 function hasContent(p){if(!p)return false;if(p.kind==='text')return !!(p.text&&String(p.text).trim());if(p.kind==='photo')return !!p.img;if(p.kind==='video')return !!p.videoBase64;if(p.kind==='music')return !!(p.audioBase64||p.musicBase64);return false;}
@@ -5186,6 +5299,7 @@ const SECTIONS={
 };
 
 const SHEET_RENDER={
+ groupedit(param){return{title:(param&&param.title)||'Управление беседой',html:(param&&param.html)||'<div class=\"posts-empty\">Раздел управления беседой недоступен.</div>'};},
  settings(){return{title:'Настройки',html:'<div class="prefs">'+settingsTop()+ '<h4>Аккаунт и безопасность</h4><div class="card">'+srow('#5288c1',ICO.person,'Аккаунт','Имя, username, аватар',"openSheet('profile')")+srow('#4fae4e',ICO.key,'Конфиденциальность','Видимость статуса, музыка',"openSheet('section','privacy')")+srow('#4fb6c9',ICO.laptop,'Устройства','Активный сеанс',"openSheet('section','devices')")+'</div>'+ '<h4>Общение</h4><div class="card">'+srow('#f5a623',ICO.chat,'Настройки чатов','Обои, тема, запись',"openSheet('section','chatsettings')")+srow('#5288c1',ICO.folder,'Папки с чатами','Сортировка и фильтры',"openSheet('section','folders')")+srow('#685bd5','<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>','Музыка','Повтор, сортировка, вид списка',"openSheet('section','player')")+srow('#a855f7',ICO.chat,'Настройки ленты','Истории, автоплей',"openSheet('section','feedsettings')")+srow('#e53935',ICO.bell,'Уведомления','Звуки и счётчики',"openSheet('section','notify')")+'</div>'+ '<h4>Приложение</h4><div class="card">'+srow('#64a9e8',ICO.pie,'Данные и память','Кэш медиа',"openSheet('section','storage')")+srow('#4fb6c9',ICO.laptop,'Пинг и соединение','Проверить интернет и Firebase',"openSheet('section','network')")+srow('#4fae4e',ICO.folder,'Загрузки',dlCountText(),"openSheet('downloads')")+srow('#f5a623',ICO.battery,'Энергосбережение','Анимации, трафик',"openSheet('section','power')")+'</div>'+'<div class="app-info"><strong>P2P Messenger</strong><br>Версия: <span class="ver">'+APP_VERSION+'</span><br>База: Firebase RTDB</div><button class="btn-danger" onclick="logout()">Выйти из аккаунта</button></div>'};},
  profile(){
  const u=USER_DATA;const list=Object.keys(u.posts||{}).map(k=>Object.assign({k:k},u.posts[k])).filter(p=>!p.archived).sort((a,b)=>(b.ts||0)-(a.ts||0));
@@ -5222,7 +5336,7 @@ const SHEET_RENDER={
  groupinfo(param){return{title:(param&&param.title)||'Беседа',html:(param&&param.html)||''};},
  newpoll(){return{title:'Новый опрос',html:'<div class="card" style="padding:14px"><label class="hint" for="pollQuestion">Вопрос</label><input id="pollQuestion" class="group-create-input" maxlength="180" placeholder="О чём спросим участников?"><div class="card-label" style="margin-top:8px">Варианты ответа</div>'+[0,1,2,3,4,5].map(i=>'<input class="group-create-input poll-option-input" id="pollOpt'+i+'" maxlength="70" placeholder="Вариант '+(i+1)+'" style="margin:4px 0 8px">').join('')+'<div class="hint">Укажи минимум два варианта. Участники смогут изменить свой голос.</div></div><button class="btn-primary" onclick="publishGroupPoll()">Опубликовать опрос</button>'};},
  groupaddmembers(cid){const c=CHATS_CACHE[cid]||{};const existing=c.members||{};const keys=Object.keys(USER_DATA.friends||{}).filter(k=>!existing[k]);const rows=keys.map(k=>{const u=FRIENDS_CACHE[k]||{name:k};return '<label class="group-pick"><input class="group-add-check" type="checkbox" value="'+esc(k)+'"><span class="row-avatar" style="background:'+avatarGrad(k)+'">'+avaInner(u)+'</span><span class="srow-main"><b>'+esc(u.name||k)+'</b><small>Участник</small></span></label>';}).join('');return{title:'Добавить участников',html:'<div class="card">'+(rows||'<div class="hint" style="padding:14px">Нет друзей, которых можно добавить.</div>')+'</div><button class="btn-primary" id="groupAddMembersBtn" onclick="groupAddSelectedMembers(\''+cid+'\')">Добавить выбранных</button>'};},
- groupmenu(cid){const c=CHATS_CACHE[cid]||{};const canManage=groupCanManage(c);const owner=groupIsOwner(c);let html='<div class="group-tg-menu"><div class="group-tg-edit-section">'+srow('#5288c1',groupSvg('members'),'Участники','Просмотреть состав беседы','openGroupInfo()')+srow('#64a9e8',groupSvg('chart'),'Статистика','Сообщения, медиа и файлы','groupShowStats()')+srow('#4f9bce',groupSvg('copy'),'Скопировать ID','Поделиться идентификатором','groupCopyId()')+'</div>'+(canManage?'<div class="group-tg-edit-section">'+srow('#a855f7',groupSvg('admin'),'Управление беседой','Название, фото и права','openGroupEdit()')+srow('#4fae4e',groupSvg('history'),'История действий','Журнал администраторов','openGroupAdminLog()')+'</div>':'')+'<div class="group-tg-edit-section"><button class="srow group-menu-danger" onclick="groupLeave()"><span class="srow-icon">'+groupSvg('leave')+'</span><span class="srow-main"><span class="srow-title">Покинуть беседу</span><span class="srow-sub">Ты перестанешь получать сообщения</span></span><span class="srow-end">'+ICO.chev+'</span></button>'+(owner?'<button class="srow group-menu-danger" onclick="groupDelete()"><span class="srow-icon">'+groupSvg('remove')+'</span><span class="srow-main"><span class="srow-title">Удалить беседу</span><span class="srow-sub">Удалить её для всех участников</span></span><span class="srow-end">'+ICO.chev+'</span></button>':'')+'</div></div>';return{title:'Меню беседы',html:html};},
+ groupmenu(cid){const c=CHATS_CACHE[cid]||{};const canManage=groupCanManage(c);const owner=groupIsOwner(c);let html='<div class="group-tg-menu"><div class="group-tg-edit-section">'+srow('#5288c1',groupSvg('members'),'Участники','Просмотреть состав беседы','openGroupInfo()')+srow('#64a9e8',groupSvg('chart'),'Статистика','Сообщения, медиа и файлы','groupShowStats()')+srow('#4f9bce',groupSvg('copy'),'Скопировать ID','Поделиться идентификатором','groupCopyId()')+'</div>'+(canManage?'<div class="group-tg-edit-section">'+srow('#4fae4e',groupSvg('history'),'История действий','Журнал администраторов','openGroupAdminLog()')+'</div>':'')+'<div class="group-tg-edit-section"><button class="srow group-menu-danger" onclick="groupLeave()"><span class="srow-icon">'+groupSvg('leave')+'</span><span class="srow-main"><span class="srow-title">Покинуть беседу</span><span class="srow-sub">Ты перестанешь получать сообщения</span></span><span class="srow-end">'+ICO.chev+'</span></button>'+(owner?'<button class="srow group-menu-danger" onclick="groupDelete()"><span class="srow-icon">'+groupSvg('remove')+'</span><span class="srow-main"><span class="srow-title">Удалить беседу</span><span class="srow-sub">Удалить её для всех участников</span></span><span class="srow-end">'+ICO.chev+'</span></button>':'')+'</div></div>';return{title:'Меню беседы',html:html};},
  bookmarks(){return{title:'Избранное',html:'<section class="card" style="padding:13px;margin-bottom:14px"><div style="display:flex;align-items:center;gap:9px;margin-bottom:10px"><span style="width:34px;height:34px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--azure-2) 18%,transparent);color:var(--azure-2);font-size:19px"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="m12 2 2.2 6.1L20 10.5l-5.8 2.3L12 19l-2.2-6.2L4 10.5l5.8-2.4L12 2Z"/><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z"/></svg></span><div><b style="display:block">Личные сообщения</b><small class="hint">Пиши заметки и отправляй файлы самому себе</small></div></div><div id="savedSelfList" class="saved-self-list"><div class="posts-empty">Подключаем…</div></div><div class="saved-self-composer" style="display:flex;gap:8px;align-items:flex-end;margin-top:10px"><button class="circle-btn" type="button" onclick="$(\'savedSelfFile\').click()" title="Прикрепить файл" aria-label="Прикрепить файл" style="width:42px;height:42px;flex:0 0 42px;background:var(--surface-2);color:var(--text)"><svg viewBox="0 0 24 24" style="width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><input id="savedSelfFile" type="file" accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip" hidden onchange="sendSavedSelfFile(event)"><textarea id="savedSelfText" rows="1" maxlength="4000" placeholder="Напиши сообщение…" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();sendSavedSelfText()}" style="flex:1;min-width:0;resize:none;border:1px solid var(--border);border-radius:15px;background:var(--surface-2);color:var(--text);padding:11px 12px;font:inherit;max-height:110px"></textarea><button id="savedSelfSend" class="circle-btn" style="background:var(--azure-2);color:white;width:42px;height:42px" onclick="sendSavedSelfText()" title="Отправить" aria-label="Отправить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10.5 13.5"/><path d="m21 3-6.7 18-3.8-7.5L3 9.7 21 3Z"/></svg></button></div></section><div class="hint" style="padding:4px 4px 12px">Сохранённые сообщения из твоих чатов.</div><div id="bookmarkList"><div class="posts-empty">Подключаем…</div></div>'};},
  chatactions(cid){const c=CHATS_CACHE[cid]||{},p=CHAT_PREFS[cid]||{},group=isGroupChatRecord(cid,c);return{title:'Управление чатом',html:'<div class="card" style="padding:8px">'+srow('#5288c1',ICO.pin||'⌖',p.pinned?'Открепить сверху':'Закрепить сверху','Быстрый доступ к чату',"toggleChatPin('"+cid+"');backSheet()")+srow('#4f9bce',ICO.folder,p.archived?'Вернуть из архива':'В архив',p.archived?'Вернуть в основной список':'Убрать из основного списка',"archiveChat('"+cid+"');backSheet()")+'<button class="hm-item danger" style="width:100%;padding:14px" onclick="deleteChatForMe(\''+cid+'\')"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v6m4-6v6"/></svg>'+(group?'Удалить беседу у себя':'Удалить чат')+'</button></div><p class="hint" style="padding:8px 12px">Удаление убирает переписку только из твоего списка. У других участников она останется.</p>'};},
  newgroup(){const keys=Object.keys(USER_DATA.friends||{});const rows=keys.map(k=>{const u=FRIENDS_CACHE[k]||{name:k};return '<label class="group-pick"><input class="group-member-check" type="checkbox" value="'+esc(k)+'"><span class="row-avatar" style="background:'+avatarGrad(k)+'">'+avaInner(u)+'</span><span class="srow-main"><b>'+esc(u.name||k)+'</b><small>Участник</small></span></label>';}).join('');return{title:'Новая беседа',html:'<div class="card" style="padding:14px"><b>Название беседы</b><input class="group-create-input" id="groupTitle" maxlength="48" placeholder="Например, Друзья"><div class="card-label">Добавь участников</div>'+(rows||'<div class="hint">Сначала добавь друзей, чтобы создать беседу.</div>')+'</div><button class="btn-primary" id="createGroupBtn" onclick="createGroupFromSheet()">Создать беседу</button>'};},
@@ -5374,7 +5488,7 @@ function placeMiniPlayer(){
 function mpSeekTo(value){if(!MP_AUDIO||!Number.isFinite(MP_AUDIO.duration)||!MP_AUDIO.duration)return;MP_AUDIO.currentTime=(Math.max(0,Math.min(1000,Number(value)||0))/1000)*MP_AUDIO.duration;}
 /* ===== музыка IndexedDB ===== */
 function musInit(){try{musOpen().then(()=>{musRefreshCache();restoreMusicDirectory()}).catch(()=>{});}catch(e){}}
-function musOpen(){return new Promise((res,rej)=>{if(!window.indexedDB){rej(new Error('no idb'));return;}const r=indexedDB.open('p2p_music_v1',2);r.onupgradeneeded=e=>{const d=e.target.result;if(!d.objectStoreNames.contains('locations'))d.createObjectStore('locations');if(!d.objectStoreNames.contains('tracks'))d.createObjectStore('tracks',{keyPath:'id'});};r.onsuccess=e=>{MUS_DB=e.target.result;res();};r.onerror=e=>rej(e);});}
+function musOpen(){return new Promise((res,rej)=>{if(!window.indexedDB){rej(new Error('no idb'));return;}const r=indexedDB.open('p2p_music_v1',2);r.onupgradeneeded=e=>{const d=e.target.result;if(!d.objectStoreNames.contains('locations'))d.createObjectStore('locations');if(!d.objectStoreNames.contains('tracks'))d.createObjectStore('tracks',{keyPath:'id'});};r.onsuccess=e=>{MUS_DB=e.target.result;MUS_DB.onversionchange=()=>{try{MUS_DB.close();}catch(err){}MUS_DB=null;};res();};r.onblocked=()=>console.warn('Pulse music database upgrade is blocked by another tab');r.onerror=e=>rej(e);});}
 function musStore(mode){return MUS_DB.transaction('tracks',mode).objectStore('tracks');}
 function musAll(){return new Promise(res=>{if(!MUS_DB){res([]);return;}try{const q=musStore('readonly').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([]);}catch(e){res([]);}});}
 function musPut(t){return new Promise(res=>{try{const tx=MUS_DB.transaction('tracks','readwrite');tx.oncomplete=()=>res(true);tx.onabort=()=>res(false);tx.objectStore('tracks').put(t)}catch{res(false)}})}
@@ -5939,10 +6053,53 @@ function syncSelf(){db.ref('users/'+USER_DATA.username).once('value').then(s=>{c
 function upAct(t){if(t==='chat'){const pid=UP_PID;closeSheets();if(pid)openContactChat(pid);}else if(t==='sound'){toggleChatMute();}else setUpTab(t);}
 
 function viewPost(k){const p=(USER_DATA.posts||{})[k];if(p){if(p.kind==='photo')openPhotoViewer(p.img,p.ts);else if(p.kind==='video')openVideoViewer(p,k,p.ts);else if(p.kind==='music')playProfilePostMusic(k);else openSheet('posttext',k);}}
+
+/* ===== v20 Social Power: additive UI, existing data paths only ===== */
+function pulseSocialModal(title,body){
+ let root=$('pulseSocialModal');if(!root){root=document.createElement('div');root.id='pulseSocialModal';root.className='pulse-social-modal';root.innerHTML='<div class="pulse-social-dialog" role="dialog" aria-modal="true"><header><b id="pulseSocialModalTitle"></b><button type="button" onclick="closePulseSocialModal()" aria-label="Закрыть">×</button></header><div id="pulseSocialModalBody"></div></div>';root.addEventListener('click',e=>{if(e.target===root)closePulseSocialModal();});document.body.appendChild(root);}
+ $('pulseSocialModalTitle').textContent=title||'Pulse';$('pulseSocialModalBody').innerHTML=body||'<div class="pulse-social-empty">Пока пусто</div>';root.classList.add('show');
+}
+function closePulseSocialModal(){const r=$('pulseSocialModal');if(r)r.classList.remove('show');if(typeof STORY_ON!=='undefined'&&STORY_ON&&STORY_PAUSED)storyResume();}
+function pulseSocialUserName(uid,record){const u=uid===USER_DATA.username?USER_DATA:(FRIENDS_CACHE[uid]||{});return esc((u&&u.name)||((record&&record.name)||uid||'Пользователь'));}
+async function viewCurrentStoryReactions(){
+ storyPause();const us=STORIES[STORY_USER_IDX],story=us&&us.stories[STORY_IDX];if(!us||!story||us.uid!==USER_DATA.username||!story.k)return;
+ pulseSocialModal('Реакции на историю','<div class="pulse-social-empty">Загружаем реакции…</div>');
+ try{const snap=await db.ref('stories/'+us.uid+'/'+story.k+'/reactions').once('value');if(STORIES[STORY_USER_IDX]!==us||us.stories[STORY_IDX]!==story)return;const data=snap.val()||{},rows=Object.keys(data).map(uid=>({uid,rec:data[uid]||{}})).sort((a,b)=>(b.rec.ts||0)-(a.rec.ts||0));pulseSocialModal('Реакции на историю',rows.length?'<div class="pulse-social-list">'+rows.map(x=>'<div class="pulse-social-row"><span class="pulse-social-avatar">'+pulseSocialUserName(x.uid,x.rec).slice(0,1)+'</span><span><b>'+pulseSocialUserName(x.uid,x.rec)+'</b><small>'+new Date(x.rec.ts||Date.now()).toLocaleString()+'</small></span><strong>'+esc(x.rec.emoji||'❤️')+'</strong></div>').join('')+'</div>':'<div class="pulse-social-empty">На эту историю пока не реагировали.</div>');}
+ catch(e){pulseSocialModal('Реакции на историю','<div class="pulse-social-empty">Не удалось загрузить реакции. Проверь подключение и права Firebase.</div>');}
+}
+async function setPostReaction(pid,postId,emoji){
+ if(!USER_DATA||!USER_DATA.username||!pid||!postId)return;const allowed=['❤️','😂','😮','🔥','👏'];if(!allowed.includes(emoji))return;
+ const path='postLikes/'+pid+'/'+postId+'/'+USER_DATA.username,pk=pid+'/'+postId;
+ try{await db.ref(path).set({emoji,ts:Date.now()});POST_LIKES[pid]=POST_LIKES[pid]||{};POST_LIKES[pid][postId]=POST_LIKES[pid][postId]||{};POST_LIKES[pid][postId][USER_DATA.username]={emoji,ts:Date.now()};delete PENDING_LIKE[pk];delete POST_SOCIAL_LOADED[pk];try{localStorage.removeItem('pulse_post_social_v1_'+pk);}catch(e){}renderOneLike(pid,postId);showToast('Реакция '+emoji+' отправлена');}
+ catch(e){showToast('Не удалось отправить реакцию. Проверь доступ к postLikes в Firebase.');}
+}
+async function viewPostReactions(pid,postId){
+ pulseSocialModal('Реакции публикации','<div class="pulse-social-empty">Загружаем…</div>');
+ try{const snap=await db.ref('postLikes/'+pid+'/'+postId).once('value'),data=snap.val()||{},rows=Object.keys(data).map(uid=>({uid,rec:data[uid]||{}})).sort((a,b)=>(b.rec.ts||0)-(a.rec.ts||0));pulseSocialModal('Реакции публикации',rows.length?'<div class="pulse-social-list">'+rows.map(x=>'<div class="pulse-social-row"><span class="pulse-social-avatar">'+pulseSocialUserName(x.uid,x.rec).slice(0,1)+'</span><span><b>'+pulseSocialUserName(x.uid,x.rec)+'</b><small>'+new Date(x.rec.ts||Date.now()).toLocaleString()+'</small></span><strong>'+esc(x.rec.emoji||'❤️')+'</strong></div>').join('')+'</div>':'<div class="pulse-social-empty">Пока нет реакций.</div>');}
+ catch(e){pulseSocialModal('Реакции публикации','<div class="pulse-social-empty">Не удалось загрузить реакции. Проверь правила Firebase.</div>');}
+}
+async function showPollResults(key){
+ const cid=CURRENT_CHAT_ID;if(!cid||!key)return;pulseSocialModal('Результаты опроса','<div class="pulse-social-empty">Загружаем результаты…</div>');
+ try{const snap=await db.ref('messages/'+cid+'/'+key+'/poll').once('value'),poll=snap.val();if(!poll||!Array.isArray(poll.options)){pulseSocialModal('Результаты опроса','<div class="pulse-social-empty">Опрос не найден.</div>');return;}const votes=poll.votes||{},total=Object.keys(votes).length;const counts=poll.options.map((label,i)=>({label,count:Object.values(votes).filter(v=>Number(v)===i).length}));pulseSocialModal('Результаты опроса','<div class="pulse-poll-results"><h3>'+esc(poll.question||'Опрос')+'</h3>'+counts.map(x=>'<div class="pulse-poll-result"><div><b>'+esc(x.label)+'</b><span>'+x.count+' · '+(total?Math.round(x.count/total*100):0)+'%</span></div><i><b style="width:'+(total?x.count/total*100:0)+'%"></b></i></div>').join('')+'<small>'+total+' голосов. Изменить голос можно, выбрав другой вариант в сообщении.</small></div>');}
+ catch(e){pulseSocialModal('Результаты опроса','<div class="pulse-social-empty">Не удалось получить результаты.</div>');}
+}
+async function openPulseSocialNotifications(){
+ pulseSocialModal('Активность','<div class="pulse-social-empty">Собираем реакции и комментарии…</div>');
+ const uid=USER_DATA&&USER_DATA.username;if(!uid)return;const posts=Object.keys(USER_DATA.posts||{}).filter(k=>!USER_DATA.posts[k].archived).sort((a,b)=>(USER_DATA.posts[b].ts||0)-(USER_DATA.posts[a].ts||0)).slice(0,8);const events=[];
+ try{
+  const postRows=await Promise.all(posts.map(async k=>{const [ls,cs]=await Promise.all([db.ref('postLikes/'+uid+'/'+k).once('value'),db.ref('postComments/'+uid+'/'+k).once('value')]);return {k,likes:ls.val()||{},comments:cs.val()||{},post:USER_DATA.posts[k]||{}};}));
+  postRows.forEach(row=>{Object.keys(row.likes).forEach(who=>{const r=row.likes[who]||{};if(who!==uid)events.push({ts:r.ts||row.post.ts||0,icon:r.emoji||'❤️',title:pulseSocialUserName(who,r)+' отреагировал(а) на публикацию',sub:'Публикация · '+fmtFeedTime(r.ts||row.post.ts||0)});});Object.keys(row.comments).forEach(id=>{const c=row.comments[id]||{};if(c.uid!==uid)events.push({ts:c.ts||0,icon:'💬',title:pulseSocialUserName(c.uid,c)+' прокомментировал(а)',sub:String(c.text||'').slice(0,110)});});});
+  const storyKeys=Object.keys(USER_DATA.stories||{}).filter(k=>Date.now()-(USER_DATA.stories[k].ts||0)<7*86400000).sort((a,b)=>(USER_DATA.stories[b].ts||0)-(USER_DATA.stories[a].ts||0)).slice(0,5);
+  const storyRows=await Promise.all(storyKeys.map(async k=>{try{const x=await db.ref('stories/'+uid+'/'+k+'/reactions').once('value');return {k,data:x.val()||{},story:USER_DATA.stories[k]||{}};}catch(e){return {k,data:{},story:USER_DATA.stories[k]||{}};}}));
+  storyRows.forEach(row=>Object.keys(row.data).forEach(who=>{const r=row.data[who]||{};events.push({ts:r.ts||row.story.ts||0,icon:r.emoji||'❤️',title:pulseSocialUserName(who,r)+' отреагировал(а) на твою историю',sub:'История · '+fmtFeedTime(r.ts||row.story.ts||0)});}));
+  events.sort((a,b)=>b.ts-a.ts);const body=events.length?'<div class="pulse-social-list">'+events.slice(0,60).map(x=>'<div class="pulse-social-row"><span class="pulse-social-avatar">'+x.icon+'</span><span><b>'+esc(x.title)+'</b><small>'+esc(x.sub)+'</small></span><time>'+fmtFeedTime(x.ts)+'</time></div>').join('')+'</div>':'<div class="pulse-social-empty">Пока нет новых реакций и комментариев.</div>';
+  pulseSocialModal('Активность',body);const badge=$('pulseSocialNotifCount');if(badge)badge.textContent='';
+ }catch(e){pulseSocialModal('Активность','<div class="pulse-social-empty">Не удалось загрузить активность. Проверь соединение и права чтения.</div>');}
+}
+
 </script>
 
-
-<div class="pulse-dialog-overlay" id="pulseDialogOverlay" aria-hidden="true" onclick="if(event.target===this)pulseDialogResolve(null)">
+<style id="pulse-icon-animations"> id="pulseDialogOverlay" aria-hidden="true" onclick="if(event.target===this)pulseDialogResolve(null)">
  <section class="pulse-dialog-card" role="dialog" aria-modal="true" aria-labelledby="pulseDialogTitle">
   <div class="pulse-dialog-icon" id="pulseDialogIcon">✦</div>
   <h2 class="pulse-dialog-title" id="pulseDialogTitle">Подтверждение</h2>
@@ -6595,6 +6752,91 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,[role=button]:fo
 @media(max-width:380px){.findfriend-page{padding:12px 10px 24px;gap:12px}.findfriend-intro{padding:18px 15px}.findfriend-intro h2{font-size:24px}.findfriend-form{padding:14px;}}
 @media(prefers-reduced-motion:reduce){.findfriend-input-wrap{transition:none!important;}}
 </style>
+
+<style id="pulse-v20-3-social-polish">
+/* Feed reaction picker appears only after a deliberate long press. */
+.pulse-post-reaction-line,.pulse-post-reactions{display:none!important}
+.post-actions .pa-btn.like{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.pulse-post-hold-picker{position:absolute;z-index:30;display:flex;align-items:center;gap:5px;padding:6px 8px;border:1px solid var(--border);border-radius:24px;background:rgba(35,39,49,.97);box-shadow:0 8px 26px #0005;transform:translateY(-100%);margin-top:-8px}
+.pulse-post-hold-picker button{width:36px;height:36px;border-radius:50%;font-size:21px;background:var(--surface-2)}
+.feed-card{position:relative}
+/* Story: only the heart is visible until held. */
+.story-reaction-row.story-reaction-single{position:relative;display:flex;justify-content:flex-end;min-height:38px;gap:0}
+.story-reaction-single .story-heart-btn{width:42px;height:38px;flex:none;border-radius:20px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.2);font-size:20px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);touch-action:pan-y}
+.story-reaction-picker{position:absolute;right:48px;bottom:0;display:flex;gap:5px;padding:4px 7px;border-radius:22px;background:rgba(25,28,37,.9);border:1px solid rgba(255,255,255,.18);box-shadow:0 5px 18px #0004;backdrop-filter:blur(12px)}
+.story-reaction-picker[hidden]{display:none!important}
+.story-reaction-picker button{width:34px;height:34px;border-radius:50%;font-size:19px;background:rgba(255,255,255,.1);color:#fff}
+/* Member moderation is tucked behind one small ellipsis button. */
+.group-tg-member{position:relative}
+.group-member-more{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);color:var(--muted);font-size:24px;line-height:1}
+.group-member-more:active{background:var(--surface-3);transform:scale(.94)}
+.group-tg-member .group-member-controls{margin:0 10px 9px 60px!important;padding:7px!important;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);display:flex!important;flex-wrap:wrap;gap:5px!important}
+.group-tg-member .group-member-controls[hidden]{display:none!important}
+.group-tg-member .group-member-controls button{width:auto;flex:1 1 auto;min-height:31px;padding:6px 8px!important;font-size:10px!important;white-space:nowrap!important}
+@media(max-width:380px){.group-tg-member .group-member-controls{margin-left:8px!important}.group-member-more{width:29px;height:29px}}
+</style>
+<script>
+(function(){
+ let postHoldTimer=null,postHoldFired=false,postHoldButton=null;
+ window.postLikeHoldStart=function(ev,btn,pid,postId){
+  if(ev&&ev.button!==undefined&&ev.button!==0)return;
+  clearTimeout(postHoldTimer);postHoldFired=false;postHoldButton=btn;
+  postHoldTimer=setTimeout(function(){
+   postHoldFired=true;
+   document.querySelectorAll('.pulse-post-hold-picker').forEach(x=>x.remove());
+   const card=btn.closest('.feed-card');if(!card)return;
+   const picker=document.createElement('div');picker.className='pulse-post-hold-picker';picker.setAttribute('role','group');picker.setAttribute('aria-label','Выбрать реакцию');
+   ['❤️','😂','😮','🔥','👏'].forEach(function(emoji){const b=document.createElement('button');b.type='button';b.textContent=emoji;b.setAttribute('aria-label',emoji);b.addEventListener('click',function(e){e.stopPropagation();picker.remove();setPostReaction(pid,postId,emoji);});picker.appendChild(b);});
+   card.appendChild(picker);
+   const r=btn.getBoundingClientRect(),cr=card.getBoundingClientRect();picker.style.left=Math.max(8,Math.min(r.left-cr.left,cr.width-picker.offsetWidth-8))+'px';picker.style.top=Math.max(12,r.top-cr.top)+'px';
+  },430);
+ };
+ window.postLikeHoldEnd=function(){clearTimeout(postHoldTimer);postHoldTimer=null;};
+ window.postLikeClick=function(ev,pid,postId){
+  if(postHoldFired){postHoldFired=false;if(ev){ev.preventDefault();ev.stopPropagation();}return;}
+  document.querySelectorAll('.pulse-post-hold-picker').forEach(x=>x.remove());toggleLike(pid,postId);
+ };
+ let storyHoldTimer=null,storyHoldFired=false;
+ window.storyHeartPressStart=function(ev){
+  if(ev&&ev.button!==undefined&&ev.button!==0)return;
+  clearTimeout(storyHoldTimer);storyHoldFired=false;
+  storyHoldTimer=setTimeout(function(){storyHoldFired=true;const picker=document.getElementById('storyReactionPicker');if(picker){picker.hidden=false;storyPause();}},430);
+ };
+ window.storyHeartPressEnd=function(){clearTimeout(storyHoldTimer);storyHoldTimer=null;};
+ window.storyHeartClick=function(ev){if(storyHoldFired){storyHoldFired=false;if(ev){ev.preventDefault();ev.stopPropagation();}return;}const p=document.getElementById('storyReactionPicker');if(p)p.hidden=true;reactToCurrentStory('❤️');};
+ window.storyChooseReaction=function(ev,emoji){if(ev){ev.preventDefault();ev.stopPropagation();}const p=document.getElementById('storyReactionPicker');if(p)p.hidden=true;storyHoldFired=false;reactToCurrentStory(emoji);if(typeof STORY_ON!=='undefined'&&STORY_ON)storyResume();};
+ window.toggleGroupMemberActions=function(id,btn){
+  const target=document.getElementById('groupMemberActions_'+id);if(!target)return;
+  const opening=target.hasAttribute('hidden')||target.hidden;
+  document.querySelectorAll('.group-member-controls').forEach(el=>{el.hidden=true;el.setAttribute('hidden','');});
+  document.querySelectorAll('.group-member-more[aria-expanded="true"]').forEach(el=>el.setAttribute('aria-expanded','false'));
+  if(opening){target.hidden=false;target.removeAttribute('hidden');if(btn)btn.setAttribute('aria-expanded','true');}
+ };
+ document.addEventListener('click',function(e){
+  if(!e.target.closest('.group-member-entry')){document.querySelectorAll('.group-member-controls').forEach(el=>{el.hidden=true;el.setAttribute('hidden','');});document.querySelectorAll('.group-member-more[aria-expanded="true"]').forEach(el=>el.setAttribute('aria-expanded','false'));}
+  if(!e.target.closest('.feed-card'))document.querySelectorAll('.pulse-post-hold-picker').forEach(x=>x.remove());
+  const storyPicker=document.getElementById('storyReactionPicker');
+  if(storyPicker&&!storyPicker.hidden&&!e.target.closest('.story-reaction-picker')&&!e.target.closest('.story-heart-btn')){storyPicker.hidden=true;if(typeof STORY_ON!=='undefined'&&STORY_ON)storyResume();}
+ },true);
+})();
+</script>
+
+
+<style id="pulse-v20-4-group-member-menu-fix">
+/* Keep moderation actions truly collapsed until the ellipsis is tapped. */
+.group-member-entry{border-top:1px solid var(--border)}
+.group-member-entry .group-tg-member{border-top:0!important;gap:8px!important;padding:7px 10px!important;min-height:52px!important}
+.group-member-entry .friends-avatar{width:36px!important;height:36px!important;flex-basis:36px!important}
+.group-member-entry .friends-person-main b{font-size:13px!important;line-height:1.2}
+.group-member-entry .friends-person-main small{font-size:11px!important;line-height:1.2}
+.group-member-entry .group-role{font-size:9px!important;padding:2px 6px!important}
+.group-member-more{width:30px!important;height:30px!important;font-size:21px!important;cursor:pointer}
+.group-member-controls[hidden],.group-member-entry .group-member-controls[hidden]{display:none!important;visibility:hidden!important}
+.group-member-entry .group-member-controls:not([hidden]){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:5px!important;margin:0 9px 8px 54px!important;padding:6px!important;border-radius:11px!important;background:var(--surface-2)!important;border:1px solid var(--border)!important}
+.group-member-entry .group-member-controls button{display:flex!important;align-items:center!important;justify-content:center!important;min-width:0!important;min-height:32px!important;padding:5px 4px!important;gap:4px!important;font-size:9px!important;line-height:1.1!important;white-space:normal!important;text-align:center!important;border-radius:8px!important}
+.group-member-entry .group-member-controls svg{width:12px!important;height:12px!important;flex:none!important}
+@media(max-width:380px){.group-member-entry .group-tg-member{padding:6px 9px!important;min-height:49px!important}.group-member-entry .group-member-controls:not([hidden]){margin-left:48px!important;grid-template-columns:repeat(3,minmax(0,1fr))!important}.group-member-entry .group-member-controls button{font-size:8px!important;min-height:30px!important}}
+</style>
 </body>
 
 <style id="pulse-v13-safe-visual-polish">
@@ -6794,6 +7036,113 @@ input:focus-visible,textarea:focus-visible{outline:none!important;box-shadow:0 0
 @media(max-width:380px){.stories-bar{gap:10px;padding-inline:9px}.story-ring{width:54px;height:54px}.story-circle{min-width:56px}#sheetBody .prefs .srow{padding:9px 10px}}
 @media(prefers-reduced-motion:reduce){#screenHome #chatsListContainer .chat-row,.story-circle,.story-archive-card,#sheetBody .seg-tabs .seg-tab{transition:none!important}}
 /* ===== end PULSE V16 visual layer ===== */
+
+
+/* v20.1: compact group controls and reliable editor sheet route */
+.group-tg-actions{gap:6px;margin:2px 0}.group-tg-actions button{min-height:58px;padding:7px 3px;border-radius:13px;gap:4px;font-size:10.5px;line-height:1.15}.group-tg-actions button svg{width:20px;height:20px}
+.group-tg-add{gap:9px;padding:10px 12px;font-size:13px}.group-tg-add svg{width:20px;height:20px}
+.group-tg-member{gap:9px;padding:9px 11px;min-height:62px}.group-tg-member .friends-avatar{width:42px;height:42px;flex-basis:42px}
+.group-tg-member .group-member-controls{margin-left:51px;padding:0 9px 8px}
+.group-member-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:5px;margin-top:6px}
+.group-member-controls button{width:100%;min-width:0;justify-content:center;gap:4px;padding:6px 4px;border-radius:9px;font-size:10px;line-height:1.15;white-space:normal}
+.group-member-controls svg{width:13px;height:13px;flex:none}
+.group-tg-edit-section .srow{min-height:58px;padding:10px 12px;gap:10px}.group-tg-edit-section .srow-icon{width:36px;height:36px;flex-basis:36px;border-radius:11px}.group-tg-edit-section .srow-icon svg{width:19px;height:19px}
+@media(max-width:380px){.group-tg-actions{gap:5px}.group-tg-actions button{min-height:54px;font-size:10px}.group-tg-actions button svg{width:18px;height:18px}.group-member-controls{grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}}
+
+
+/* v20.2: one edit entry point, centered single-row group actions, discreet story reactions */
+.group-tg-actions{
+  display:grid!important;
+  grid-template-columns:repeat(5,minmax(0,1fr))!important;
+  justify-items:stretch!important;
+  align-items:stretch!important;
+  gap:6px!important;
+  width:100%;
+  margin:8px auto 10px!important;
+}
+.group-tg-actions button{
+  min-width:0!important;
+  min-height:64px!important;
+  height:64px!important;
+  padding:6px 2px!important;
+  border-radius:14px!important;
+  display:flex!important;
+  flex-direction:column!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:5px!important;
+  text-align:center!important;
+  font-size:clamp(8px,2.55vw,10px)!important;
+  line-height:1.08!important;
+  white-space:normal!important;
+  overflow-wrap:anywhere!important;
+}
+.group-tg-actions button svg{width:19px!important;height:19px!important;flex:0 0 19px!important}
+@media(max-width:360px){
+  .group-tg-actions{gap:4px!important}
+  .group-tg-actions button{height:60px!important;min-height:60px!important;border-radius:12px!important;font-size:8px!important}
+  .group-tg-actions button svg{width:17px!important;height:17px!important;flex-basis:17px!important}
+}
+
+/* Keep story controls close to the bottom edge and visually secondary to the media. */
+#storyViewer .story-actions{
+  gap:6px!important;
+  padding:7px 12px calc(7px + env(safe-area-inset-bottom,0px))!important;
+  background:linear-gradient(0deg,rgba(4,7,13,.78),rgba(4,7,13,.38) 72%,transparent)!important;
+}
+#storyViewer .story-reaction-row{
+  justify-content:center!important;
+  align-items:center!important;
+  gap:6px!important;
+}
+#storyViewer .story-reaction-row button{
+  flex:0 0 34px!important;
+  width:34px!important;
+  min-width:34px!important;
+  height:31px!important;
+  border-radius:11px!important;
+  padding:0!important;
+  font-size:17px!important;
+  background:rgba(20,23,31,.38)!important;
+  border:1px solid rgba(255,255,255,.10)!important;
+  box-shadow:none!important;
+  opacity:.78!important;
+  -webkit-backdrop-filter:blur(5px)!important;
+  backdrop-filter:blur(5px)!important;
+}
+#storyViewer .story-reaction-row button:active{opacity:1!important;transform:scale(.94)!important}
+#storyViewer .story-reply-btn:not(#storyReactionListBtn){
+  height:40px!important;
+  min-height:40px!important;
+  border-radius:22px!important;
+  padding:0 7px 0 14px!important;
+  background:rgba(20,23,31,.48)!important;
+  border-color:rgba(255,255,255,.18)!important;
+  font-size:12px!important;
+  -webkit-backdrop-filter:blur(7px)!important;
+  backdrop-filter:blur(7px)!important;
+}
+#storyViewer .story-reply-btn:not(#storyReactionListBtn) b{width:30px!important;height:30px!important;flex:0 0 30px!important}
+#storyViewer #storyReactionListBtn{
+  align-self:flex-end!important;
+  display:none;
+  width:auto!important;
+  min-width:0!important;
+  height:24px!important;
+  min-height:24px!important;
+  margin:0 2px 0 0!important;
+  padding:0 8px!important;
+  gap:5px!important;
+  border-radius:13px!important;
+  justify-content:center!important;
+  background:rgba(20,23,31,.38)!important;
+  border:1px solid rgba(255,255,255,.10)!important;
+  font-size:10px!important;
+  font-weight:550!important;
+  opacity:.68!important;
+  box-shadow:none!important;
+}
+#storyViewer #storyReactionListBtn b{width:16px!important;height:16px!important;font-size:12px!important;background:transparent!important}
 
 </style>
 
